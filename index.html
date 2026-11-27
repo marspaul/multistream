@@ -114,6 +114,7 @@
   <button class="btn" id="backBtn" hidden>↩ 回到宮格 (Esc)</button>
   <span id="note"></span>
   <span class="spacer"></span>
+  <button class="btn" id="muteAllBtn" title="全部靜音">🔇 全部靜音</button>
   <button class="btn" id="shareBtn" title="複製目前清單的網址">🔗 分享連結</button>
   <button class="btn" id="chatBtn">💬 聊天室</button>
 </div>
@@ -158,7 +159,7 @@
     streams: [],                     // [{type:'tw'|'yt'|'ytc', id}]
     grid: store.get('grid', 3),
     focus: null,                     // key of focused tile
-    audio: null,                     // key of tile with sound on
+    audio: new Set(),                // keys of tiles with sound on (several allowed)
     chatOpen: store.get('chatOpen', true),
     chatKey: store.get('chatKey', null),
   };
@@ -246,6 +247,7 @@
   }
 
   // ---------- Twitch quality ----------
+  const GRID_HEIGHT = 480;            // quality for non-focused Twitch tiles
   function twQualityList(p) {
     let qs = [];
     try { qs = p.getQualities() || []; } catch {}
@@ -261,7 +263,7 @@
       pick = qs.find((q) => /auto/i.test(q.value)) || qs.slice().sort((a, b) => b.h - a.h)[0];
     } else {
       const sized = qs.filter((q) => q.h > 0);
-      pick = sized.find((q) => q.h === 360) || sized.sort((a, b) => Math.abs(a.h - 360) - Math.abs(b.h - 360))[0];
+      pick = sized.find((q) => q.h === GRID_HEIGHT) || sized.sort((a, b) => Math.abs(a.h - GRID_HEIGHT) - Math.abs(b.h - GRID_HEIGHT))[0];
     }
     if (!pick) return false;
     try { if (p.getQuality() !== pick.value) p.setQuality(pick.value); } catch { return false; }
@@ -286,7 +288,7 @@
       <div class="bar">
         <span class="name" title="放大 / 縮小"></span>
         <button class="b-focus" title="放大">⤢</button>
-        <button class="b-mute" title="只聽這一台">🔇</button>
+        <button class="b-mute" title="開／關這台聲音">🔇</button>
         <button class="b-chat" title="看這台聊天室">💬</button>
         <button class="b-del" title="移除">✕</button>
       </div>
@@ -299,7 +301,7 @@
     el.querySelector('.name').onclick = () => toggleFocus(key);
     el.querySelector('.catcher').onclick = () => setFocus(key);
     el.querySelector('.b-focus').onclick = () => toggleFocus(key);
-    el.querySelector('.b-mute').onclick = () => setAudio(state.audio === key ? null : key);
+    el.querySelector('.b-mute').onclick = () => toggleAudio(key);
     el.querySelector('.b-chat').onclick = () => { state.chatOpen = true; selectChat(key); syncChatPanel(); };
     el.querySelector('.b-del').onclick = () => removeStream(key);
 
@@ -363,7 +365,7 @@
 
   // ---------- audio ----------
   function syncMute(tile) {
-    const on = state.audio === tile.key, p = tile.player;
+    const on = state.audio.has(tile.key), p = tile.player;
     tile.el.classList.toggle('audio', on);
     tile.el.querySelector('.b-mute').textContent = on ? '🔊' : '🔇';
     let badge = tile.el.querySelector('.badge');
@@ -375,7 +377,11 @@
       else if (p.mute) { if (on) { p.unMute(); if (p.getVolume() < 5) p.setVolume(50); p.playVideo(); } else p.mute(); }
     } catch {}
   }
-  function setAudio(key) { state.audio = key; tiles.forEach(syncMute); }
+  function soloAudio(key) { state.audio = new Set(key ? [key] : []); tiles.forEach(syncMute); }
+  function toggleAudio(key) {
+    state.audio.has(key) ? state.audio.delete(key) : state.audio.add(key);
+    const t = tiles.get(key); if (t) syncMute(t);
+  }
 
   // ---------- layout (never move tiles in the DOM: moving an iframe reloads it) ----------
   function capacity() { return state.grid * state.grid; }
@@ -387,7 +393,7 @@
     [...tiles.keys()].forEach((k) => { if (!want.has(k)) destroyTile(k); });
     vis.forEach((s, i) => { const t = tiles.get(keyOf(s)) || createTile(s); t.el.style.order = i; });
     if (state.focus && !tiles.has(state.focus)) state.focus = null;
-    if (state.audio && !tiles.has(state.audio)) state.audio = null;
+    state.audio.forEach((k) => { if (!tiles.has(k)) state.audio.delete(k); });
     layout();
     renderChatTabs();
     if (!state.chatKey || !tiles.has(state.chatKey)) selectChat(vis.length ? keyOf(vis[0]) : null);
@@ -428,7 +434,7 @@
 
   function setFocus(key) {
     state.focus = key;
-    if (key) { setAudio(key); selectChat(key); }
+    if (key) { soloAudio(key); selectChat(key); }
     layout();
   }
   function toggleFocus(key) { setFocus(state.focus === key ? null : key); }
@@ -527,6 +533,7 @@
   $('#listInput').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) applyEditor(); });
   document.querySelectorAll('#gridSeg .btn').forEach((b) => (b.onclick = () => setGrid(+b.dataset.grid)));
   $('#backBtn').onclick = () => setFocus(null);
+  $('#muteAllBtn').onclick = () => soloAudio(null);
   $('#chatBtn').onclick = () => { state.chatOpen = !state.chatOpen; syncChatPanel(); };
   $('#shareBtn').onclick = async () => {
     try { await navigator.clipboard.writeText(location.href); toast('已複製網址'); }
