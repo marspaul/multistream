@@ -72,9 +72,23 @@
   .tile[data-type^="yt"] .bar .name::before { background: var(--yt); }
   .bar button { background: rgba(255,255,255,.08); border: 0; border-radius: 4px; width: 26px; height: 22px; padding: 0; }
   .bar button:hover { background: rgba(255,255,255,.22); }
-  .tile .badge { position: absolute; top: 4px; right: 4px; z-index: 2; font-size: 12px; background: var(--accent);
-    border-radius: 4px; padding: 0 5px; pointer-events: none; }
+  .tile .badge { position: absolute; top: 4px; right: 4px; z-index: 2; background: var(--accent);
+    border-radius: 4px; padding: 2px 4px; line-height: 0; pointer-events: none; }
   .tile:hover .badge { display: none; }
+  .ico { width: 16px; height: 16px; vertical-align: -3px; }
+  .ico .slash { stroke: #ff5c5c; }
+
+  /* colored channel key: always visible in the tile's top-left corner */
+  .kchip { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px; padding: 0 4px;
+    border-radius: 4px; font-weight: 700; font-size: 13px; color: #fff; text-transform: uppercase; text-shadow: 0 1px 1px rgba(0,0,0,.5); }
+  .tile > .kchip { position: absolute; top: 4px; left: 4px; z-index: 4; cursor: zoom-in; box-shadow: 0 1px 4px rgba(0,0,0,.6); }
+  .tile .bar { padding-left: 30px; }
+  #stage.focus .tile:not(.focused) > .kchip { top: 1px; left: 1px; height: 20px; }
+  #keys { display: inline-flex; gap: 3px; margin-left: 4px; }
+  #keys .kchip { border: 0; cursor: pointer; opacity: .85; }
+  #keys .kchip:hover { opacity: 1; }
+  #keys .kchip.on { outline: 2px solid #fff; outline-offset: 1px; opacity: 1; }
+  .tile.focused { box-shadow: inset 0 0 0 2px var(--kc); }
 
   /* thumbnails in focus mode: whole tile is a click target */
   .catcher { display: none; position: absolute; inset: 28px 0 0 0; z-index: 2; cursor: zoom-in; }
@@ -90,8 +104,8 @@
   #chatTabs { display: flex; flex-wrap: wrap; gap: 3px; padding: 6px; border-bottom: 1px solid var(--line); max-height: 40%; overflow: auto; }
   #chatTabs button { background: var(--panel-2); border: 1px solid var(--line); border-radius: 4px; padding: 2px 8px;
     max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  #chatTabs button.tw { border-left: 3px solid var(--tw); }
-  #chatTabs button.yt, #chatTabs button.ytc { border-left: 3px solid var(--yt); }
+  #chatTabs button { display: inline-flex; align-items: center; gap: 5px; padding-left: 3px; }
+  #chatTabs button .kchip { min-width: 16px; height: 16px; font-size: 11px; flex: none; }
   #chatTabs button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
   #chatBody { flex: 1; min-height: 0; position: relative; }
   #chatBody iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
@@ -111,10 +125,11 @@
     <button class="btn" data-grid="3">3×3</button>
     <button class="btn" data-grid="4">4×4</button>
   </span>
-  <button class="btn" id="backBtn" hidden>↩ 回到宮格 (Esc)</button>
+  <span id="keys" title="按鍵盤 1–9、a–z 直接放大；0 或 Esc 回宮格"></span>
+  <button class="btn" id="backBtn" hidden>↩ 回到宮格 (0 / Esc)</button>
   <span id="note"></span>
   <span class="spacer"></span>
-  <button class="btn" id="muteAllBtn" title="全部靜音">🔇 全部靜音</button>
+  <button class="btn" id="muteAllBtn" title="全部靜音"></button>
   <button class="btn" id="shareBtn" title="複製目前清單的網址">🔗 分享連結</button>
   <button class="btn" id="chatBtn">💬 聊天室</button>
 </div>
@@ -166,6 +181,14 @@
   const tiles = new Map();           // key -> tile object
   const keyOf = (s) => s.type + ':' + s.id;
   window.__ms = { state, tiles };    // for debugging in DevTools
+
+  // channel hotkeys and their colors (index = position in the list)
+  const KEYS = '123456789abcdefghijklmnopqrstuvwxyz';
+  const COLORS = ['#e5484d', '#f76b15', '#d6a10d', '#46a758', '#12a594', '#0090ff', '#6e56cf', '#d6409f',
+                  '#a18072', '#3e63dd', '#8e4ec6', '#29a383', '#e54666', '#ad7f58', '#5b5bd6', '#978365'];
+  const SPEAKER = '<path d="M4 9v6h4l5 4V5L8 9H4z" fill="currentColor"/>';
+  const ICON_ON = `<svg class="ico" viewBox="0 0 24 24">${SPEAKER}<path d="M16 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>`;
+  const ICON_OFF = `<svg class="ico" viewBox="0 0 24 24">${SPEAKER}<g class="slash" fill="none" stroke-width="2.4"><circle cx="12" cy="12" r="10"/><line x1="5" y1="5" x2="19" y2="19"/></g></svg>`;
 
   // ---------- parsing ----------
   const TW_RE = /^[a-z0-9_]{2,25}$/i;
@@ -288,12 +311,14 @@
       <div class="bar">
         <span class="name" title="放大 / 縮小"></span>
         <button class="b-focus" title="放大">⤢</button>
-        <button class="b-mute" title="開／關這台聲音">🔇</button>
+        <button class="b-mute" title="開／關這台聲音">${ICON_OFF}</button>
         <button class="b-chat" title="看這台聊天室">💬</button>
         <button class="b-del" title="移除">✕</button>
       </div>
       <div class="catcher" title="點一下放大"></div>
+      <span class="kchip" title="按鍵盤這個鍵放大"></span>
       <div class="player"></div>`;
+    el.querySelector('.kchip').onclick = () => toggleFocus(key);
     const tile = { key, s, el, player: null, label: s.type === 'tw' ? s.id : s.id, wantHigh: false, liveVideoId: s.type === 'yt' ? s.id : null };
     tiles.set(key, tile);
     setLabel(tile, tile.label);
@@ -367,9 +392,9 @@
   function syncMute(tile) {
     const on = state.audio.has(tile.key), p = tile.player;
     tile.el.classList.toggle('audio', on);
-    tile.el.querySelector('.b-mute').textContent = on ? '🔊' : '🔇';
+    tile.el.querySelector('.b-mute').innerHTML = on ? ICON_ON : ICON_OFF;
     let badge = tile.el.querySelector('.badge');
-    if (on && !badge) { badge = document.createElement('div'); badge.className = 'badge'; badge.textContent = '🔊'; tile.el.appendChild(badge); }
+    if (on && !badge) { badge = document.createElement('div'); badge.className = 'badge'; badge.innerHTML = ICON_ON; tile.el.appendChild(badge); }
     if (!on && badge) badge.remove();
     if (!p) return;
     try {
@@ -391,7 +416,14 @@
     const vis = visibleStreams();
     const want = new Set(vis.map(keyOf));
     [...tiles.keys()].forEach((k) => { if (!want.has(k)) destroyTile(k); });
-    vis.forEach((s, i) => { const t = tiles.get(keyOf(s)) || createTile(s); t.el.style.order = i; });
+    vis.forEach((s, i) => {
+      const t = tiles.get(keyOf(s)) || createTile(s);
+      t.el.style.order = i;
+      t.el.style.setProperty('--kc', COLORS[i % COLORS.length]);
+      const c = t.el.querySelector('.kchip');
+      c.textContent = KEYS[i]; c.style.background = COLORS[i % COLORS.length];
+      c.title = `按 ${KEYS[i].toUpperCase()} 放大`;
+    });
     if (state.focus && !tiles.has(state.focus)) state.focus = null;
     state.audio.forEach((k) => { if (!tiles.has(k)) state.audio.delete(k); });
     layout();
@@ -436,6 +468,7 @@
     state.focus = key;
     if (key) { soloAudio(key); selectChat(key); }
     layout();
+    renderChatTabs();
   }
   function toggleFocus(key) { setFocus(state.focus === key ? null : key); }
 
@@ -446,16 +479,29 @@
   }
 
   // ---------- chat ----------
+  const chip = (i) => {
+    const c = document.createElement('span');
+    c.className = 'kchip'; c.textContent = KEYS[i]; c.style.background = COLORS[i % COLORS.length];
+    return c;
+  };
   function renderChatTabs() {
     const box = $('#chatTabs'); box.innerHTML = '';
-    visibleStreams().forEach((s) => {
-      const k = keyOf(s), t = tiles.get(k);
+    const keys = $('#keys'); keys.innerHTML = '';
+    visibleStreams().forEach((s, i) => {
+      const k = keyOf(s), t = tiles.get(k), label = t ? t.label : s.id;
       const b = document.createElement('button');
       b.className = s.type + (k === state.chatKey ? ' on' : '');
-      b.textContent = t ? t.label : s.id;
+      b.append(chip(i), document.createTextNode(label));
       b.title = toLine(s);
       b.onclick = () => selectChat(k);
       box.appendChild(b);
+      // quick-switch buttons in the toolbar
+      const q = document.createElement('button');
+      q.className = 'kchip' + (k === state.focus ? ' on' : '');
+      q.textContent = KEYS[i]; q.style.background = COLORS[i % COLORS.length];
+      q.title = `${label}（按 ${KEYS[i].toUpperCase()}）`;
+      q.onclick = () => toggleFocus(k);
+      keys.appendChild(q);
     });
   }
   function selectChat(key) {
@@ -540,10 +586,20 @@
     catch { prompt('複製這個網址：', location.href); }
   };
   document.addEventListener('keydown', (e) => {
-    if (e.key !== 'Escape') return;
-    if (!$('#editor').hidden) $('#editor').hidden = true;
-    else if (state.focus) setFocus(null);
+    if (e.key === 'Escape') {
+      if (!$('#editor').hidden) $('#editor').hidden = true;
+      else if (state.focus) setFocus(null);
+      return;
+    }
+    // channel hotkeys: 1–9, a–z focus a tile; 0 goes back to the grid
+    if (e.metaKey || e.ctrlKey || e.altKey || /^(INPUT|TEXTAREA)$/.test(e.target.tagName)) return;
+    const k = e.key.toLowerCase();
+    if (k === '0') { setFocus(null); return; }
+    const i = KEYS.indexOf(k);
+    const s = i >= 0 && visibleStreams()[i];
+    if (s) setFocus(keyOf(s));
   });
+  $('#muteAllBtn').innerHTML = ICON_OFF + ' 全部靜音';
   window.addEventListener('hashchange', () => {
     const { out } = parseList(decodeURIComponent(location.hash.slice(1)));
     if (out.map(keyOf).join(',') !== state.streams.map(keyOf).join(',')) setStreams(out);
