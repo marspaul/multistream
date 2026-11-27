@@ -1,0 +1,557 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MultiStream</title>
+<style>
+  :root {
+    --bg: #0e0e10;
+    --panel: #18181b;
+    --panel-2: #1f1f23;
+    --line: #2e2e35;
+    --text: #efeff1;
+    --muted: #a0a0ab;
+    --accent: #a970ff;
+    --yt: #ff3b3b;
+    --tw: #a970ff;
+    --toolbar-h: 42px;
+    --chat-w: 340px;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font: 13px/1.4 -apple-system, BlinkMacSystemFont, "PingFang TC", "Noto Sans TC", "Segoe UI", sans-serif; }
+  body { display: flex; flex-direction: column; overflow: hidden; }
+  button { font: inherit; color: inherit; cursor: pointer; }
+
+  /* ---------- toolbar ---------- */
+  #toolbar { height: var(--toolbar-h); flex: none; display: flex; align-items: center; gap: 6px;
+    padding: 0 10px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  #toolbar .brand { font-weight: 700; letter-spacing: .3px; margin-right: 8px; }
+  #toolbar .brand b { color: var(--accent); }
+  .btn { background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; }
+  .btn:hover { border-color: #4a4a55; }
+  .btn.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .seg { display: inline-flex; }
+  .seg .btn { border-radius: 0; margin-left: -1px; }
+  .seg .btn:first-child { border-radius: 6px 0 0 6px; margin-left: 0; }
+  .seg .btn:last-child { border-radius: 0 6px 6px 0; }
+  .spacer { flex: 1; }
+  #note { color: var(--muted); }
+  #backBtn[hidden] { display: none; }
+
+  /* ---------- editor ---------- */
+  #editor { position: absolute; top: calc(var(--toolbar-h) + 6px); left: 10px; z-index: 50; width: min(560px, calc(100vw - 20px));
+    background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px;
+    box-shadow: 0 12px 40px rgba(0,0,0,.6); }
+  #editor[hidden] { display: none; }
+  #editor textarea { width: 100%; height: 220px; resize: vertical; background: var(--bg); color: var(--text);
+    border: 1px solid var(--line); border-radius: 6px; padding: 8px; font: 13px/1.5 ui-monospace, Menlo, monospace; }
+  #editor .help { color: var(--muted); margin: 0 0 8px; }
+  #editor .help code { color: var(--text); background: var(--panel-2); padding: 0 4px; border-radius: 3px; }
+  #editor .row { display: flex; gap: 8px; margin-top: 8px; align-items: center; }
+  #editor .err { color: #ff8080; white-space: pre-wrap; flex: 1; }
+
+  /* ---------- main ---------- */
+  #main { flex: 1; min-height: 0; display: flex; }
+  #stage { flex: 1; min-width: 0; display: grid; gap: 3px; padding: 3px; }
+  #empty { margin: auto; color: var(--muted); text-align: center; grid-column: 1 / -1; grid-row: 1 / -1; }
+
+  .tile { position: relative; min-width: 0; min-height: 0; background: #000; overflow: hidden; border-radius: 3px; }
+  .tile .player, .tile .player iframe, .tile > iframe { position: absolute; inset: 0; width: 100% !important; height: 100% !important; border: 0; }
+  .tile.audio { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+  /* top control bar on each tile */
+  .bar { position: absolute; top: 0; left: 0; right: 0; z-index: 3; display: flex; align-items: center; gap: 4px;
+    height: 28px; padding: 0 4px 0 8px; background: linear-gradient(rgba(0,0,0,.85), rgba(0,0,0,.55));
+    opacity: 0; transition: opacity .15s; }
+  .tile:hover .bar, .tile.audio .bar.peek { opacity: 1; }
+  .bar .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: zoom-in; }
+  .bar .name::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; vertical-align: 0; }
+  .tile[data-type="tw"] .bar .name::before { background: var(--tw); }
+  .tile[data-type^="yt"] .bar .name::before { background: var(--yt); }
+  .bar button { background: rgba(255,255,255,.08); border: 0; border-radius: 4px; width: 26px; height: 22px; padding: 0; }
+  .bar button:hover { background: rgba(255,255,255,.22); }
+  .tile .badge { position: absolute; top: 4px; right: 4px; z-index: 2; font-size: 12px; background: var(--accent);
+    border-radius: 4px; padding: 0 5px; pointer-events: none; }
+  .tile:hover .badge { display: none; }
+
+  /* thumbnails in focus mode: whole tile is a click target */
+  .catcher { display: none; position: absolute; inset: 28px 0 0 0; z-index: 2; cursor: zoom-in; }
+  #stage.focus .tile:not(.focused) .catcher { display: block; inset: 0; }
+  #stage.focus .tile:not(.focused) .bar { opacity: 1; height: 22px; font-size: 12px; }
+  #stage.focus .tile:not(.focused) .bar button:not(.b-mute):not(.b-del) { display: none; }
+  #stage.focus .tile:not(.focused) .bar .name { pointer-events: none; }
+  #stage.focus .tile.focused .bar .name { cursor: zoom-out; }
+
+  /* ---------- chat ---------- */
+  #chat { width: var(--chat-w); flex: none; display: flex; flex-direction: column; background: var(--panel); border-left: 1px solid var(--line); }
+  #chat[hidden] { display: none; }
+  #chatTabs { display: flex; flex-wrap: wrap; gap: 3px; padding: 6px; border-bottom: 1px solid var(--line); max-height: 40%; overflow: auto; }
+  #chatTabs button { background: var(--panel-2); border: 1px solid var(--line); border-radius: 4px; padding: 2px 8px;
+    max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #chatTabs button.tw { border-left: 3px solid var(--tw); }
+  #chatTabs button.yt, #chatTabs button.ytc { border-left: 3px solid var(--yt); }
+  #chatTabs button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+  #chatBody { flex: 1; min-height: 0; position: relative; }
+  #chatBody iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+  #chatMsg { padding: 16px; color: var(--muted); }
+
+  #toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: var(--accent); color: #fff;
+    padding: 6px 14px; border-radius: 6px; z-index: 99; opacity: 0; transition: opacity .2s; pointer-events: none; }
+  #toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+<div id="toolbar">
+  <span class="brand">Multi<b>Stream</b></span>
+  <button class="btn" id="editBtn">＋ 編輯清單</button>
+  <span class="seg" id="gridSeg">
+    <button class="btn" data-grid="2">2×2</button>
+    <button class="btn" data-grid="3">3×3</button>
+    <button class="btn" data-grid="4">4×4</button>
+  </span>
+  <button class="btn" id="backBtn" hidden>↩ 回到宮格 (Esc)</button>
+  <span id="note"></span>
+  <span class="spacer"></span>
+  <button class="btn" id="shareBtn" title="複製目前清單的網址">🔗 分享連結</button>
+  <button class="btn" id="chatBtn">💬 聊天室</button>
+</div>
+
+<div id="editor" hidden>
+  <p class="help">一行一個（也可用空白或逗號分隔）。支援：<br>
+    Twitch：<code>https://www.twitch.tv/頻道</code>、<code>tw:頻道</code>、或直接打頻道名<br>
+    YouTube：直播／影片網址（<code>watch?v=</code>、<code>youtu.be/</code>、<code>/live/</code>）、<code>yt:影片ID</code>、
+    頻道網址 <code>/channel/UC…</code> 或 <code>ytc:UC…</code>（播該頻道正在進行的直播）</p>
+  <textarea id="listInput" spellcheck="false" placeholder="https://www.twitch.tv/shroud&#10;https://www.youtube.com/watch?v=xxxxxxxxxxx"></textarea>
+  <div class="row">
+    <span class="err" id="parseErr"></span>
+    <button class="btn" id="cancelBtn">取消</button>
+    <button class="btn on" id="applyBtn">套用 (⌘/Ctrl+Enter)</button>
+  </div>
+</div>
+
+<div id="main">
+  <div id="stage"><div id="empty">還沒有直播。按左上角「＋ 編輯清單」貼上 Twitch / YouTube 網址。</div></div>
+  <aside id="chat">
+    <div id="chatTabs"></div>
+    <div id="chatBody"><div id="chatMsg">沒有可顯示的聊天室</div></div>
+  </aside>
+</div>
+<div id="toast"></div>
+
+<script>
+(() => {
+  'use strict';
+  const HOST = location.hostname || 'localhost';
+  const $ = (s) => document.querySelector(s);
+  const stage = $('#stage'), emptyEl = $('#empty');
+
+  // ---------- storage helpers (never let storage errors break the page) ----------
+  const store = {
+    get(k, d) { try { const v = localStorage.getItem('ms.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+    set(k, v) { try { localStorage.setItem('ms.' + k, JSON.stringify(v)); } catch {} },
+  };
+
+  // ---------- state ----------
+  const state = {
+    streams: [],                     // [{type:'tw'|'yt'|'ytc', id}]
+    grid: store.get('grid', 3),
+    focus: null,                     // key of focused tile
+    audio: null,                     // key of tile with sound on
+    chatOpen: store.get('chatOpen', true),
+    chatKey: store.get('chatKey', null),
+  };
+  const tiles = new Map();           // key -> tile object
+  const keyOf = (s) => s.type + ':' + s.id;
+  window.__ms = { state, tiles };    // for debugging in DevTools
+
+  // ---------- parsing ----------
+  const TW_RE = /^[a-z0-9_]{2,25}$/i;
+  const YT_ID_RE = /^[\w-]{11}$/;
+  const UC_RE = /^UC[\w-]{22}$/;
+
+  function parseToken(raw) {
+    let t = raw.trim();
+    if (!t) return null;
+    let m;
+    if ((m = t.match(/^(tw|twitch):(.+)$/i))) return TW_RE.test(m[2]) ? { type: 'tw', id: m[2].toLowerCase() } : { error: raw };
+    if ((m = t.match(/^ytc:(.+)$/i))) return UC_RE.test(m[1]) ? { type: 'ytc', id: m[1] } : { error: raw };
+    if ((m = t.match(/^(yt|youtube):(.+)$/i))) {
+      if (UC_RE.test(m[2])) return { type: 'ytc', id: m[2] };
+      return YT_ID_RE.test(m[2]) ? { type: 'yt', id: m[2] } : { error: raw };
+    }
+    const looksUrl = /^https?:\/\//i.test(t) || /^(www\.|m\.)?(twitch\.tv|youtube\.com|youtu\.be)\//i.test(t);
+    if (looksUrl) {
+      let u;
+      try { u = new URL(/^https?:/i.test(t) ? t : 'https://' + t); } catch { return { error: raw }; }
+      const host = u.hostname.replace(/^(www|m|music)\./, '');
+      const seg = u.pathname.split('/').filter(Boolean);
+      if (host === 'twitch.tv') {
+        let ch = seg[0] === 'popout' || seg[0] === 'embed' ? seg[1] : seg[0];
+        return ch && TW_RE.test(ch) && !['videos', 'directory', 'clip'].includes(ch) ? { type: 'tw', id: ch.toLowerCase() } : { error: raw };
+      }
+      if (host === 'youtu.be') return seg[0] && YT_ID_RE.test(seg[0]) ? { type: 'yt', id: seg[0] } : { error: raw };
+      if (host === 'youtube.com' || host === 'youtube-nocookie.com') {
+        const v = u.searchParams.get('v');
+        if (v && YT_ID_RE.test(v)) return { type: 'yt', id: v };
+        if (['live', 'shorts', 'embed', 'v'].includes(seg[0]) && seg[1] && YT_ID_RE.test(seg[1])) return { type: 'yt', id: seg[1] };
+        if (seg[0] === 'embed' && seg[1] === 'live_stream') {
+          const c = u.searchParams.get('channel'); if (c && UC_RE.test(c)) return { type: 'ytc', id: c };
+        }
+        if (seg[0] === 'channel' && seg[1] && UC_RE.test(seg[1])) return { type: 'ytc', id: seg[1] };
+        if (seg[0] && seg[0].startsWith('@')) return { error: raw, why: '@帳號網址無法直接嵌入，請貼直播影片網址，或頻道 ID（UC 開頭）' };
+      }
+      return { error: raw };
+    }
+    if (UC_RE.test(t)) return { type: 'ytc', id: t };
+    if (TW_RE.test(t)) return { type: 'tw', id: t.toLowerCase() };   // bare names default to Twitch
+    return { error: raw };
+  }
+
+  function parseList(text) {
+    const out = [], errs = [], seen = new Set();
+    for (const tok of text.split(/[\s,]+/)) {
+      if (!tok || tok.startsWith('#')) continue;
+      const r = parseToken(tok);
+      if (!r) continue;
+      if (r.error) { errs.push(r.why ? `${r.error}：${r.why}` : `看不懂：${r.error}`); continue; }
+      const k = keyOf(r);
+      if (!seen.has(k)) { seen.add(k); out.push(r); }
+    }
+    return { out, errs };
+  }
+
+  const toLine = (s) => s.type === 'tw' ? `https://www.twitch.tv/${s.id}`
+    : s.type === 'yt' ? `https://youtu.be/${s.id}` : `https://www.youtube.com/channel/${s.id}`;
+
+  // ---------- script loaders ----------
+  let twReady = null, ytReady = null;
+  function loadTwitch() {
+    return twReady ||= new Promise((res, rej) => {
+      const s = document.createElement('script');
+      s.src = 'https://player.twitch.tv/js/embed/v1.js';
+      s.onload = () => res(window.Twitch); s.onerror = rej;
+      document.head.appendChild(s);
+    });
+  }
+  function loadYouTube() {
+    return ytReady ||= new Promise((res) => {
+      const prev = window.onYouTubeIframeAPIReady;
+      window.onYouTubeIframeAPIReady = () => { prev && prev(); res(window.YT); };
+      const s = document.createElement('script');
+      s.src = 'https://www.youtube.com/iframe_api';
+      document.head.appendChild(s);
+    });
+  }
+
+  // ---------- Twitch quality ----------
+  function twQualityList(p) {
+    let qs = [];
+    try { qs = p.getQualities() || []; } catch {}
+    return qs.map((q) => typeof q === 'string'
+      ? { value: q, name: q, h: parseInt(q, 10) || 0 }
+      : { value: q.group || q.name, name: q.name || q.group, h: q.height || parseInt(q.name, 10) || 0 });
+  }
+  function applyTwQuality(tile) {
+    const p = tile.player; if (!p) return false;
+    const qs = twQualityList(p); if (!qs.length) return false;
+    let pick;
+    if (tile.wantHigh) {
+      pick = qs.find((q) => /auto/i.test(q.value)) || qs.slice().sort((a, b) => b.h - a.h)[0];
+    } else {
+      const sized = qs.filter((q) => q.h > 0);
+      pick = sized.find((q) => q.h === 360) || sized.sort((a, b) => Math.abs(a.h - 360) - Math.abs(b.h - 360))[0];
+    }
+    if (!pick) return false;
+    try { if (p.getQuality() !== pick.value) p.setQuality(pick.value); } catch { return false; }
+    return true;
+  }
+  function scheduleTwQuality(tile) {
+    // qualities aren't known until the stream actually plays; retry a few times
+    clearTimeout(tile.qTimer);
+    let n = 0;
+    const tick = () => { if (!tiles.has(tile.key)) return; applyTwQuality(tile); if (++n < 5) tile.qTimer = setTimeout(tick, 2500); };
+    tick();
+  }
+
+  // ---------- tiles ----------
+  let uid = 0;
+  function createTile(s) {
+    const key = keyOf(s);
+    const el = document.createElement('div');
+    el.className = 'tile';
+    el.dataset.type = s.type;
+    el.innerHTML = `
+      <div class="bar">
+        <span class="name" title="放大 / 縮小"></span>
+        <button class="b-focus" title="放大">⤢</button>
+        <button class="b-mute" title="只聽這一台">🔇</button>
+        <button class="b-chat" title="看這台聊天室">💬</button>
+        <button class="b-del" title="移除">✕</button>
+      </div>
+      <div class="catcher" title="點一下放大"></div>
+      <div class="player"></div>`;
+    const tile = { key, s, el, player: null, label: s.type === 'tw' ? s.id : s.id, wantHigh: false, liveVideoId: s.type === 'yt' ? s.id : null };
+    tiles.set(key, tile);
+    setLabel(tile, tile.label);
+
+    el.querySelector('.name').onclick = () => toggleFocus(key);
+    el.querySelector('.catcher').onclick = () => setFocus(key);
+    el.querySelector('.b-focus').onclick = () => toggleFocus(key);
+    el.querySelector('.b-mute').onclick = () => setAudio(state.audio === key ? null : key);
+    el.querySelector('.b-chat').onclick = () => { state.chatOpen = true; selectChat(key); syncChatPanel(); };
+    el.querySelector('.b-del').onclick = () => removeStream(key);
+
+    stage.appendChild(el);
+    const host = el.querySelector('.player');
+    const pid = 'p' + (++uid);
+    host.id = pid;
+
+    if (s.type === 'tw') {
+      loadTwitch().then((Twitch) => {
+        if (!tiles.has(key)) return;
+        const p = new Twitch.Player(pid, { channel: s.id, parent: [HOST], width: '100%', height: '100%', autoplay: true, muted: true });
+        tile.player = p;
+        p.addEventListener(Twitch.Player.READY, () => { syncMute(tile); scheduleTwQuality(tile); });
+        p.addEventListener(Twitch.Player.PLAYING, () => scheduleTwQuality(tile));
+      }).catch(() => { host.textContent = 'Twitch 播放器載入失敗'; });
+    } else {
+      // build the iframe ourselves (works for both a video id and a channel's live stream), then attach the API
+      const f = document.createElement('iframe');
+      const base = s.type === 'yt' ? `https://www.youtube.com/embed/${s.id}` : `https://www.youtube.com/embed/live_stream`;
+      const q = new URLSearchParams({ autoplay: '1', mute: '1', playsinline: '1', enablejsapi: '1', rel: '0', origin: location.origin });
+      if (s.type === 'ytc') q.set('channel', s.id);
+      f.src = `${base}?${q}`;
+      f.allow = 'autoplay; encrypted-media; picture-in-picture; fullscreen';
+      f.allowFullscreen = true;
+      f.id = pid;
+      host.replaceWith(f);
+      loadYouTube().then((YT) => {
+        if (!tiles.has(key)) return;
+        tile.player = new YT.Player(pid, { events: {
+          onReady: () => { syncMute(tile); refreshYtInfo(tile); },
+          onStateChange: () => refreshYtInfo(tile),
+        } });
+      });
+    }
+    return tile;
+  }
+
+  function refreshYtInfo(tile) {
+    let d; try { d = tile.player.getVideoData && tile.player.getVideoData(); } catch {}
+    if (!d) return;
+    if (d.video_id && tile.liveVideoId !== d.video_id) { tile.liveVideoId = d.video_id; if (state.chatKey === tile.key) loadChat(); }
+    const name = d.author || d.title;
+    if (name && name !== tile.label) setLabel(tile, name, d.title);
+  }
+
+  function setLabel(tile, text, title) {
+    tile.label = text;
+    const n = tile.el.querySelector('.name');
+    n.textContent = text; n.title = (title ? title + '\n' : '') + '點名稱：放大 / 縮小';
+    renderChatTabs();
+  }
+
+  function destroyTile(key) {
+    const t = tiles.get(key); if (!t) return;
+    clearTimeout(t.qTimer);
+    try { t.player && t.player.destroy && t.player.destroy(); } catch {}
+    t.el.remove();
+    tiles.delete(key);
+  }
+
+  // ---------- audio ----------
+  function syncMute(tile) {
+    const on = state.audio === tile.key, p = tile.player;
+    tile.el.classList.toggle('audio', on);
+    tile.el.querySelector('.b-mute').textContent = on ? '🔊' : '🔇';
+    let badge = tile.el.querySelector('.badge');
+    if (on && !badge) { badge = document.createElement('div'); badge.className = 'badge'; badge.textContent = '🔊'; tile.el.appendChild(badge); }
+    if (!on && badge) badge.remove();
+    if (!p) return;
+    try {
+      if (tile.s.type === 'tw') { p.setMuted(!on); if (on) { if (p.getVolume() < 0.05) p.setVolume(0.5); p.play(); } }
+      else if (p.mute) { if (on) { p.unMute(); if (p.getVolume() < 5) p.setVolume(50); p.playVideo(); } else p.mute(); }
+    } catch {}
+  }
+  function setAudio(key) { state.audio = key; tiles.forEach(syncMute); }
+
+  // ---------- layout (never move tiles in the DOM: moving an iframe reloads it) ----------
+  function capacity() { return state.grid * state.grid; }
+  function visibleStreams() { return state.streams.slice(0, capacity()); }
+
+  function render() {
+    const vis = visibleStreams();
+    const want = new Set(vis.map(keyOf));
+    [...tiles.keys()].forEach((k) => { if (!want.has(k)) destroyTile(k); });
+    vis.forEach((s, i) => { const t = tiles.get(keyOf(s)) || createTile(s); t.el.style.order = i; });
+    if (state.focus && !tiles.has(state.focus)) state.focus = null;
+    if (state.audio && !tiles.has(state.audio)) state.audio = null;
+    layout();
+    renderChatTabs();
+    if (!state.chatKey || !tiles.has(state.chatKey)) selectChat(vis.length ? keyOf(vis[0]) : null);
+    else loadChat();
+    const hidden = state.streams.length - vis.length;
+    $('#note').textContent = hidden > 0 ? `另有 ${hidden} 台超出 ${state.grid}×${state.grid}，未載入` : '';
+    emptyEl.style.display = vis.length ? 'none' : '';
+  }
+
+  function layout() {
+    const n = tiles.size, st = stage.style;
+    stage.classList.toggle('focus', !!state.focus);
+    $('#backBtn').hidden = !state.focus;
+    document.querySelectorAll('#gridSeg .btn').forEach((b) => b.classList.toggle('on', +b.dataset.grid === state.grid && !state.focus));
+
+    tiles.forEach((t) => {
+      const f = t.key === state.focus;
+      t.el.classList.toggle('focused', f);
+      t.el.style.gridColumn = f ? '1 / -1' : '';
+      t.el.style.gridRow = f ? '1' : '';
+      const wantHigh = f;
+      if (t.wantHigh !== wantHigh) { t.wantHigh = wantHigh; if (t.s.type === 'tw') scheduleTwQuality(t); }
+    });
+
+    if (!n) { st.gridTemplateColumns = '1fr'; st.gridTemplateRows = '1fr'; return; }
+    if (state.focus) {
+      const others = n - 1;
+      if (!others) { st.gridTemplateColumns = '1fr'; st.gridTemplateRows = '1fr'; return; }
+      const perRow = Math.min(others, 8), rows = Math.ceil(others / perRow);
+      st.gridTemplateColumns = `repeat(${perRow}, minmax(0, 1fr))`;
+      st.gridTemplateRows = `minmax(0, 1fr) repeat(${rows}, ${rows === 1 ? '20%' : '15%'})`;
+    } else {
+      const cols = state.grid, rows = Math.max(1, Math.ceil(n / cols));
+      st.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
+      st.gridTemplateRows = `repeat(${rows}, minmax(0, 1fr))`;
+    }
+  }
+
+  function setFocus(key) {
+    state.focus = key;
+    if (key) { setAudio(key); selectChat(key); }
+    layout();
+  }
+  function toggleFocus(key) { setFocus(state.focus === key ? null : key); }
+
+  function setGrid(g) {
+    state.grid = g; store.set('grid', g);
+    state.focus = null;
+    render();
+  }
+
+  // ---------- chat ----------
+  function renderChatTabs() {
+    const box = $('#chatTabs'); box.innerHTML = '';
+    visibleStreams().forEach((s) => {
+      const k = keyOf(s), t = tiles.get(k);
+      const b = document.createElement('button');
+      b.className = s.type + (k === state.chatKey ? ' on' : '');
+      b.textContent = t ? t.label : s.id;
+      b.title = toLine(s);
+      b.onclick = () => selectChat(k);
+      box.appendChild(b);
+    });
+  }
+  function selectChat(key) {
+    if (state.chatKey === key && $('#chatBody iframe')) return;
+    state.chatKey = key; store.set('chatKey', key);
+    renderChatTabs();
+    loadChat();
+  }
+  function loadChat() {
+    const body = $('#chatBody');
+    if (!state.chatOpen) { body.innerHTML = ''; return; }   // don't keep a hidden chat iframe running
+    const t = state.chatKey && tiles.get(state.chatKey);
+    let src = null, msg = '沒有可顯示的聊天室';
+    if (t && t.s.type === 'tw') {
+      src = `https://www.twitch.tv/embed/${t.s.id}/chat?parent=${encodeURIComponent(HOST)}&darkpopout`;
+    } else if (t) {
+      if (t.liveVideoId) src = `https://www.youtube.com/live_chat?v=${t.liveVideoId}&embed_domain=${encodeURIComponent(HOST)}&dark_theme=1`;
+      else msg = '還不知道這個頻道目前直播的影片 ID（等播放器載入完成，或改貼直播影片網址）';
+    }
+    const cur = body.querySelector('iframe');
+    if (src && cur && cur.dataset.src === src) return;
+    body.innerHTML = '';
+    if (src) {
+      const f = document.createElement('iframe');
+      f.src = src; f.dataset.src = src;
+      body.appendChild(f);
+    } else {
+      body.innerHTML = `<div id="chatMsg"></div>`; body.firstChild.textContent = msg;
+    }
+  }
+  function syncChatPanel() {
+    $('#chat').hidden = !state.chatOpen;
+    $('#chatBtn').classList.toggle('on', state.chatOpen);
+    store.set('chatOpen', state.chatOpen);
+    loadChat();
+  }
+
+  // ---------- list editing / persistence ----------
+  function saveList() {
+    store.set('list', state.streams);
+    const h = state.streams.map(keyOf).join(',');
+    history.replaceState(null, '', h ? '#' + h : location.pathname + location.search);
+  }
+  function setStreams(list) {
+    state.streams = list;
+    saveList();
+    render();
+  }
+  function removeStream(key) {
+    setStreams(state.streams.filter((s) => keyOf(s) !== key));
+  }
+
+  function openEditor() {
+    $('#listInput').value = state.streams.map(toLine).join('\n');
+    $('#parseErr').textContent = '';
+    $('#editor').hidden = false;
+    $('#listInput').focus();
+  }
+  function applyEditor() {
+    const { out, errs } = parseList($('#listInput').value);
+    $('#parseErr').textContent = errs.join('\n');
+    setStreams(out);
+    if (!errs.length) $('#editor').hidden = true;
+  }
+
+  function toast(msg) {
+    const t = $('#toast'); t.textContent = msg; t.classList.add('show');
+    clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), 1600);
+  }
+
+  // ---------- wire up ----------
+  $('#editBtn').onclick = () => ($('#editor').hidden ? openEditor() : ($('#editor').hidden = true));
+  $('#cancelBtn').onclick = () => ($('#editor').hidden = true);
+  $('#applyBtn').onclick = applyEditor;
+  $('#listInput').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) applyEditor(); });
+  document.querySelectorAll('#gridSeg .btn').forEach((b) => (b.onclick = () => setGrid(+b.dataset.grid)));
+  $('#backBtn').onclick = () => setFocus(null);
+  $('#chatBtn').onclick = () => { state.chatOpen = !state.chatOpen; syncChatPanel(); };
+  $('#shareBtn').onclick = async () => {
+    try { await navigator.clipboard.writeText(location.href); toast('已複製網址'); }
+    catch { prompt('複製這個網址：', location.href); }
+  };
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    if (!$('#editor').hidden) $('#editor').hidden = true;
+    else if (state.focus) setFocus(null);
+  });
+  window.addEventListener('hashchange', () => {
+    const { out } = parseList(decodeURIComponent(location.hash.slice(1)));
+    if (out.map(keyOf).join(',') !== state.streams.map(keyOf).join(',')) setStreams(out);
+  });
+
+  // initial load: URL hash wins, then saved list
+  const fromHash = location.hash.length > 1 ? parseList(decodeURIComponent(location.hash.slice(1))).out : null;
+  const saved = (store.get('list', []) || []).filter((s) => s && ['tw', 'yt', 'ytc'].includes(s.type) && s.id);
+  state.streams = fromHash && fromHash.length ? fromHash : saved;
+  if (![2, 3, 4].includes(state.grid)) state.grid = 3;
+  saveList();
+  syncChatPanel();
+  render();
+  if (!state.streams.length) openEditor();
+})();
+</script>
+</body>
+</html>
