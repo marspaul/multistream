@@ -29,6 +29,9 @@
     padding: 0 10px; background: var(--panel); border-bottom: 1px solid var(--line); }
   #toolbar .brand { font-weight: 700; letter-spacing: .3px; margin-right: 8px; }
   #toolbar .brand b { color: var(--accent); }
+  #toolbar { overflow-x: auto; overflow-y: hidden; }
+  #toolbar > * { flex: none; }
+  .btn { white-space: nowrap; }
   .btn { background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; }
   .btn:hover { border-color: #4a4a55; }
   .btn.on { background: var(--accent); border-color: var(--accent); color: #fff; }
@@ -373,7 +376,12 @@
       if (!tiles.has(tile.key) || !host.isConnected) return;
       const p = new Twitch.Player(host.id, { channel: tile.s.id, parent: [HOST], width: '100%', height: '100%', autoplay: true, muted: true });
       tile.player = p;
-      p.addEventListener(Twitch.Player.READY, () => { syncMute(tile); scheduleTwQuality(tile); });
+      p.addEventListener(Twitch.Player.READY, () => {
+        syncMute(tile);
+        scheduleTwQuality(tile);
+        // logged-in players may ignore `muted: true` and get blocked; nudge them once they are ready
+        setTimeout(() => { try { if (p.isPaused()) { p.setMuted(!state.audio.has(tile.key)); p.play(); } } catch {} }, 2500);
+      });
       p.addEventListener(Twitch.Player.PLAYING, () => { tile.started = true; scheduleTwQuality(tile); });
       p.addEventListener(Twitch.Player.PLAYBACK_BLOCKED, () => onPlaybackBlocked(tile));
     }).catch(() => { host.textContent = 'Twitch 播放器載入失敗'; });
@@ -435,19 +443,27 @@
     } catch { return false; }
   }
   setInterval(() => tiles.forEach(isPaused), 2000);
-  function playTile(t) {
+  // force = the user asked for it ("全部播放"): also try tiles we never saw playing
+  function playTile(t, force = false) {
     const p = t.player; if (!p) return;
-    if (t.s.type !== 'tw') { try { p.playVideo(); } catch {} return; }
-    if (!isPaused(t) || t.resuming) return;
-    // Twitch's play() often does nothing once a live stream got paused, so rebuild the player if it is still paused
+    const wantSound = state.audio.has(t.key);
+    if (t.s.type !== 'tw') { try { if (!wantSound) p.mute(); p.playVideo(); } catch {} return; }
+    if (t.resuming) return;
+    let paused; try { paused = p.isPaused(); } catch { paused = true; }
+    if (!paused || (!force && !t.started)) return;
+    // Browsers always allow muted playback but may block sound. A logged-in Twitch player can come back
+    // unmuted on its own, so mute it again (unless this tile should have sound) before asking it to play.
+    try { p.setMuted(!wantSound); } catch {}
     t.resuming = true;
     try { p.play(); } catch {}
+    // Twitch's play() often does nothing once a live stream got paused, so rebuild the player if it is still paused
     setTimeout(() => {
       t.resuming = false;
-      if (tiles.has(t.key) && t.player === p && isPaused(t)) mountTwitch(t);
+      let still; try { still = p.isPaused(); } catch { still = true; }
+      if (tiles.has(t.key) && t.player === p && still) mountTwitch(t);
     }, 3000);
   }
-  function playAll() { tiles.forEach(playTile); }
+  function playAll() { tiles.forEach((t) => playTile(t, true)); }
 
   // Some players pause after a resize / quality / mute change. For a short while after each of our
   // layout or audio changes, resume any tile that was playing before the change and got paused.
@@ -464,10 +480,18 @@
   }
   function onPlaybackBlocked(tile) {
     // the browser refused to play this one with sound: fall back to muted playback
-    state.audio.delete(tile.key);
+    const hadSound = state.audio.delete(tile.key);
     syncMute(tile);
-    playTile(tile);
-    toast(`瀏覽器擋住「${tile.label}」的有聲播放，已改成靜音；點一下該影片再開聲音`);
+    const p = tile.player;
+    try { p.setMuted(true); p.play(); } catch {}
+    // still stuck after a few seconds: rebuild it (at most a few times, so a broken channel can't loop forever)
+    setTimeout(() => {
+      let still; try { still = p.isPaused(); } catch { still = true; }
+      const now = Date.now();
+      tile.rebuilds = (tile.rebuilds || []).filter((x) => now - x < 60000);
+      if (tiles.has(tile.key) && tile.player === p && still && tile.rebuilds.length < 3) { tile.rebuilds.push(now); mountTwitch(tile); }
+    }, 3000);
+    if (hadSound) toast(`瀏覽器擋住「${tile.label}」的有聲播放，已改成靜音；點一下該影片再開聲音`);
   }
 
   // ---------- layout (never move tiles in the DOM: moving an iframe reloads it) ----------
