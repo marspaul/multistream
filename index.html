@@ -314,6 +314,7 @@
 
   // ---------- Twitch quality ----------
   const GRID_HEIGHT = 480;            // quality for non-focused Twitch tiles
+  const YT_VOLUME = 10;               // YouTube default volume (%) when unmuted
   function twQualityList(p) {
     let qs = [];
     try { qs = p.getQualities() || []; } catch {}
@@ -421,7 +422,7 @@
     loadYouTube().then((YT) => {
       if (!tiles.has(tile.key) || !f.isConnected) return;
       tile.player = new YT.Player(f.id, { events: {
-        onReady: () => { syncMute(tile); refreshYtInfo(tile); },
+        onReady: (e) => { try { e.target.setVolume(YT_VOLUME); } catch {} syncMute(tile); refreshYtInfo(tile); },
         onStateChange: () => refreshYtInfo(tile),
       } });
     });
@@ -495,7 +496,7 @@
     if (!p) return;
     try {
       if (tile.s.type === 'tw') { p.setMuted(!on); if (on) { if (p.getVolume() < 0.05) p.setVolume(0.5); p.play(); } }
-      else if (p.mute) { if (on) { p.unMute(); if (p.getVolume() < 5) p.setVolume(50); p.playVideo(); } else p.mute(); }
+      else if (p.mute) { if (on) { p.unMute(); if (p.getVolume() < 5) p.setVolume(YT_VOLUME); p.playVideo(); } else p.mute(); }
     } catch {}
   }
   function soloAudio(key) { guardPlayback(); state.audio = new Set(key ? [key] : []); tiles.forEach(syncMute); }
