@@ -118,7 +118,7 @@
   .catcher { display: none; position: absolute; inset: 28px 0 0 0; z-index: 2; cursor: zoom-in; }
   #stage.focus .tile:not(.focused) .catcher { display: block; inset: 0; }
   #stage.focus .tile:not(.focused) .bar { opacity: 1; height: 22px; font-size: 12px; }
-  #stage.focus .tile:not(.focused) .bar button:not(.b-mute):not(.b-del):not(.b-swap) { display: none; }
+  #stage.focus .tile:not(.focused) .bar button:not(.b-mute):not(.b-del):not(.b-swap):not(.b-reload) { display: none; }
 
   /* replace-channel UI */
   .offline-cta { display: none; position: absolute; left: 50%; bottom: 14%; transform: translateX(-50%); z-index: 4;
@@ -357,6 +357,7 @@
         <button class="b-focus" title="放大">⤢</button>
         <button class="b-mute" title="開／關這台聲音">${ICON_OFF}</button>
         <button class="b-chat" title="看這台聊天室">💬</button>
+        <button class="b-reload" title="重新載入這一格（卡住時用；可能會再播一次開台廣告）">↻</button>
         <button class="b-swap" title="替換成別的頻道">⇄</button>
         <button class="b-del" title="移除">✕</button>
       </div>
@@ -384,6 +385,7 @@
     el.querySelector('.b-chat').onclick = () => { state.chatOpen = true; selectChat(key); syncChatPanel(); };
     el.querySelector('.b-del').onclick = () => removeStream(key);
     el.querySelector('.b-swap').onclick = () => openSwap(tile);
+    el.querySelector('.b-reload').onclick = () => reloadTile(tile);
     el.querySelector('.offline-cta button').onclick = () => openSwap(tile);
     const form = el.querySelector('.swap'), input = form.querySelector('input');
     form.onsubmit = (e) => { e.preventDefault(); submitSwap(tile); };
@@ -391,32 +393,45 @@
     input.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); form.hidden = true; } });
 
     stage.appendChild(el);
-    const host = el.querySelector('.player');
-    const pid = 'p' + (++uid);
-    host.id = pid;
 
     if (s.type === 'tw') {
       mountTwitch(tile);
     } else {
-      // build the iframe ourselves (works for both a video id and a channel's live stream), then attach the API
-      const f = document.createElement('iframe');
-      const base = s.type === 'yt' ? `https://www.youtube.com/embed/${s.id}` : `https://www.youtube.com/embed/live_stream`;
-      const q = new URLSearchParams({ autoplay: '1', mute: '1', playsinline: '1', enablejsapi: '1', rel: '0', origin: location.origin });
-      if (s.type === 'ytc') q.set('channel', s.id);
-      f.src = `${base}?${q}`;
-      f.allow = 'autoplay; encrypted-media; picture-in-picture; fullscreen';
-      f.allowFullscreen = true;
-      f.id = pid;
-      host.replaceWith(f);
-      loadYouTube().then((YT) => {
-        if (!tiles.has(key)) return;
-        tile.player = new YT.Player(pid, { events: {
-          onReady: () => { syncMute(tile); refreshYtInfo(tile); },
-          onStateChange: () => refreshYtInfo(tile),
-        } });
-      });
+      mountYouTube(tile);
     }
     return tile;
+  }
+
+  // (re)build the YouTube player: we create the iframe ourselves (works for both a video id and a
+  // channel's live stream), then attach the IFrame API to it
+  function mountYouTube(tile) {
+    const s = tile.s;
+    const old = tile.el.querySelector('.player');
+    const f = document.createElement('iframe');
+    const base = s.type === 'yt' ? `https://www.youtube.com/embed/${s.id}` : `https://www.youtube.com/embed/live_stream`;
+    const q = new URLSearchParams({ autoplay: '1', mute: '1', playsinline: '1', enablejsapi: '1', rel: '0', origin: location.origin });
+    if (s.type === 'ytc') q.set('channel', s.id);
+    f.src = `${base}?${q}`;
+    f.allow = 'autoplay; encrypted-media; picture-in-picture; fullscreen';
+    f.allowFullscreen = true;
+    f.className = 'player';
+    f.id = 'p' + (++uid);
+    old.replaceWith(f);
+    tile.player = null;
+    loadYouTube().then((YT) => {
+      if (!tiles.has(tile.key) || !f.isConnected) return;
+      tile.player = new YT.Player(f.id, { events: {
+        onReady: () => { syncMute(tile); refreshYtInfo(tile); },
+        onStateChange: () => refreshYtInfo(tile),
+      } });
+    });
+  }
+
+  // manual "reload just this tile" (e.g. stuck on an ad screen); may show a pre-roll ad again
+  function reloadTile(tile) {
+    guardPlayback();
+    tile.s.type === 'tw' ? mountTwitch(tile) : mountYouTube(tile);
+    toast(`重新載入「${tile.label}」`);
   }
 
   // (re)build the Twitch player inside the tile. Only the inner player is replaced; the tile itself never moves.
