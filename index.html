@@ -489,7 +489,7 @@
     const p = t.player; if (!p) return;
     const wantSound = state.audio.has(t.key);
     if (t.s.type !== 'tw') { try { if (!wantSound) p.mute(); p.playVideo(); } catch {} return; }
-    if (t.resuming) return;
+    if (t.resuming || t.el.classList.contains('offline')) return;   // nothing to resume on an offline channel
     let paused; try { paused = p.isPaused(); } catch { paused = true; }
     if (!paused || (!force && !t.started)) return;
     // Browsers always allow muted playback but may block sound. A logged-in Twitch player can come back
@@ -501,7 +501,13 @@
     setTimeout(() => {
       t.resuming = false;
       let still; try { still = p.isPaused(); } catch { still = true; }
-      if (tiles.has(t.key) && t.player === p && still) mountTwitch(t);
+      if (!(tiles.has(t.key) && t.player === p && still)) return;
+      // Every rebuild counts as a new viewer joining, which can trigger another pre-roll ad.
+      // Automatic resumes rebuild a tile at most once per 3 minutes; "全部播放" (force) always may.
+      const now = Date.now();
+      if (!force && now - (t.lastAutoRebuild || 0) < 180000) return;
+      if (!force) t.lastAutoRebuild = now;
+      mountTwitch(t);
     }, 3000);
   }
   function playAll() { tiles.forEach((t) => playTile(t, true)); }
