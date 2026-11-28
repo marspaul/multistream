@@ -57,7 +57,7 @@
   .gcol { flex: none; width: 52px; position: relative; border-right: 1px solid var(--line); background: #131316; }
   /* absolutely positioned so the gutter never makes the box taller than the textarea; scroll is synced in JS */
   #gutter { position: absolute; inset: 0; padding: 8px 4px 40px 6px; overflow: hidden; }
-  #gutter .row { height: 20px; display: flex; align-items: center; gap: 2px; white-space: nowrap; }
+  #gutter .gline { height: 20px; display: flex; align-items: center; gap: 2px; white-space: nowrap; }
   #gutter .kchip { min-width: 18px; height: 16px; font-size: 11px; }
   #gutter .kchip.dim { opacity: .35; }
   #gutter .kchip.bad { background: #444; color: #ff8080; }
@@ -829,7 +829,7 @@
     const seen = new Set(); let idx = 0;
     g.innerHTML = '';
     for (const line of ta.value.split('\n')) {
-      const row = document.createElement('div'); row.className = 'row';
+      const row = document.createElement('div'); row.className = 'gline';   // not .row: #editor .row adds a margin
       for (const tok of line.split(/[\s,]+/)) {
         if (!tok || tok.startsWith('#')) continue;
         const r = parseToken(tok); if (!r) continue;
