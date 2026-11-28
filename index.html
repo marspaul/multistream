@@ -314,7 +314,7 @@
 
   // ---------- Twitch quality ----------
   const GRID_HEIGHT = 480;            // quality for non-focused Twitch tiles
-  const YT_VOLUME = 10;               // YouTube default volume (%) when unmuted
+  const DEFAULT_VOLUME = 20;          // default volume (%) for YouTube and Twitch when unmuted
   function twQualityList(p) {
     let qs = [];
     try { qs = p.getQualities() || []; } catch {}
@@ -422,7 +422,7 @@
     loadYouTube().then((YT) => {
       if (!tiles.has(tile.key) || !f.isConnected) return;
       tile.player = new YT.Player(f.id, { events: {
-        onReady: (e) => { try { e.target.setVolume(YT_VOLUME); } catch {} syncMute(tile); refreshYtInfo(tile); },
+        onReady: (e) => { try { e.target.setVolume(DEFAULT_VOLUME); } catch {} syncMute(tile); refreshYtInfo(tile); },
         onStateChange: () => refreshYtInfo(tile),
       } });
     });
@@ -441,8 +441,11 @@
     const host = document.createElement('div');
     host.className = 'player';
     host.id = 'p' + (++uid);
+    // keep the user's volume across automatic rebuilds
+    try { if (tile.player && tile.volSet && !tile.player.getMuted()) tile.vol = tile.player.getVolume(); } catch {}
     old.replaceWith(host);
     tile.player = null;
+    tile.volSet = false;
     tile.started = false;
     tile.el.classList.remove('offline');
     loadTwitch().then((Twitch) => {
@@ -450,6 +453,7 @@
       const p = new Twitch.Player(host.id, { channel: tile.s.id, parent: [HOST], width: '100%', height: '100%', autoplay: true, muted: true });
       tile.player = p;
       p.addEventListener(Twitch.Player.READY, () => {
+        try { p.setVolume(tile.vol || DEFAULT_VOLUME / 100); } catch {}
         syncMute(tile);
         scheduleTwQuality(tile);
         // logged-in players may ignore `muted: true` and get blocked; nudge them once they are ready
@@ -495,8 +499,15 @@
     if (!on && badge) badge.remove();
     if (!p) return;
     try {
-      if (tile.s.type === 'tw') { p.setMuted(!on); if (on) { if (p.getVolume() < 0.05) p.setVolume(0.5); p.play(); } }
-      else if (p.mute) { if (on) { p.unMute(); if (p.getVolume() < 5) p.setVolume(YT_VOLUME); p.playVideo(); } else p.mute(); }
+      if (tile.s.type === 'tw') {
+        p.setMuted(!on);
+        if (on) {
+          // first unmute of this player starts at the default volume; later ones keep what the user set
+          if (!tile.volSet || p.getVolume() < 0.05) { p.setVolume(tile.vol || DEFAULT_VOLUME / 100); tile.volSet = true; }
+          p.play();
+        }
+      }
+      else if (p.mute) { if (on) { p.unMute(); if (p.getVolume() < 5) p.setVolume(DEFAULT_VOLUME); p.playVideo(); } else p.mute(); }
     } catch {}
   }
   function soloAudio(key) { guardPlayback(); state.audio = new Set(key ? [key] : []); tiles.forEach(syncMute); }
