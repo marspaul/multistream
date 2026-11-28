@@ -131,6 +131,16 @@
     border-radius: 6px; padding: 4px 8px; font: 13px ui-monospace, Menlo, monospace; }
   .swap-err { flex-basis: 100%; color: #ff8080; font-size: 12px; }
   .swap-err:empty { display: none; }
+  /* empty grid cells: click to add a channel */
+  .slot { position: relative; min-width: 0; min-height: 0; border-radius: 3px; border: 2px dashed #2a2f3a; background: #0b0d12;
+    display: flex; align-items: center; justify-content: center; color: var(--muted); cursor: pointer; }
+  .slot:hover { border-color: var(--accent); color: var(--text); }
+  .slot .plus { display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 14px; pointer-events: none; }
+  .slot .plus b { font-size: 40px; font-weight: 300; line-height: 1; }
+  .slot .kchip { position: absolute; top: 6px; left: 6px; opacity: .45; }
+  .slot.open { cursor: default; border-style: solid; border-color: var(--accent); }
+  .slot.open .plus { display: none; }
+  .slot .swap { top: 50%; transform: translateY(-50%); }
   #stage.focus .tile:not(.focused) .bar .name { pointer-events: none; }
   #stage.focus .tile.focused .bar .name { cursor: zoom-out; }
 
@@ -629,6 +639,7 @@
       if (t.wantHigh !== wantHigh) { t.wantHigh = wantHigh; if (t.s.type === 'tw') scheduleTwQuality(t); }
     });
 
+    syncSlots(!n || state.focus ? 0 : Math.ceil(n / state.grid) * state.grid - n);
     if (!n) { st.gridTemplateColumns = '1fr'; st.gridTemplateRows = '1fr'; return; }
     const hide = !!state.focus && state.hideThumbs;
     stage.classList.toggle('nothumbs', hide);
@@ -645,6 +656,54 @@
       st.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
       st.gridTemplateRows = `repeat(${rows}, minmax(0, 1fr))`;
     }
+  }
+
+  // ---------- empty cells → add a channel ----------
+  // Only fills the gaps in the last row, so the tile size never changes.
+  const slots = [];
+  function syncSlots(count) {
+    while (slots.length > count) slots.pop().remove();
+    while (slots.length < count) {
+      const el = document.createElement('div');
+      el.className = 'slot';
+      el.innerHTML = `
+        <span class="kchip"></span>
+        <div class="plus"><b>＋</b><span>新增頻道</span></div>
+        <form class="swap" hidden>
+          <input placeholder="貼上 Twitch / YouTube 網址，Enter 新增（可一次貼多個）" spellcheck="false">
+          <button class="btn on">新增</button>
+          <button type="button" class="btn s-cancel">取消</button>
+          <div class="swap-err"></div>
+        </form>`;
+      const form = el.querySelector('form'), input = form.querySelector('input');
+      const close = () => { form.hidden = true; el.classList.remove('open'); };
+      el.onclick = (e) => { if (!form.hidden || e.target.closest('form')) return;
+        form.hidden = false; el.classList.add('open'); form.querySelector('.swap-err').textContent = ''; input.value = ''; input.focus(); };
+      form.querySelector('.s-cancel').onclick = (e) => { e.stopPropagation(); close(); };
+      input.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } });
+      form.onsubmit = (e) => { e.preventDefault(); addFromSlot(form); };
+      stage.appendChild(el);
+      slots.push(el);
+    }
+    slots.forEach((el, i) => {
+      const idx = tiles.size + i, c = el.querySelector('.kchip');
+      el.style.order = 1000 + i;
+      c.textContent = KEYS[idx] || ''; c.style.background = COLORS[idx % COLORS.length];
+    });
+  }
+  function addFromSlot(form) {
+    const err = form.querySelector('.swap-err');
+    const { out, errs } = parseList(form.querySelector('input').value);
+    if (!out.length) { err.textContent = errs[0] || '請貼上網址或頻道名'; return; }
+    const have = new Set(state.streams.map(keyOf));
+    const add = out.filter((x) => !have.has(keyOf(x)));
+    if (!add.length) { err.textContent = '這個頻道已經在清單裡了'; return; }
+    // new channels go right after the ones on screen, so they land in the empty cells
+    const at = Math.min(tiles.size, state.streams.length);
+    form.hidden = true; form.closest('.slot').classList.remove('open');
+    setStreams([...state.streams.slice(0, at), ...add, ...state.streams.slice(at)]);
+    const dup = out.length - add.length;
+    if (errs.length || dup) toast([errs[0], dup ? `略過 ${dup} 個已在清單裡的頻道` : ''].filter(Boolean).join('；'));
   }
 
   function setFocus(key) {
