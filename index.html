@@ -41,7 +41,12 @@
   .seg .btn:last-child { border-radius: 0 6px 6px 0; }
   .spacer { flex: 1; }
   #note { color: var(--muted); }
-  #backBtn[hidden] { display: none; }
+  #backBtn[hidden], #thumbBtn[hidden] { display: none; }
+  /* hidden thumbnails stay mounted and playing (moving/removing them would reload the player and may
+     trigger another pre-roll); they are just shrunk out of sight */
+  #stage { position: relative; }
+  #stage.nothumbs .tile:not(.focused) { position: absolute; right: 0; bottom: 0; width: 2px; height: 2px;
+    opacity: .01; pointer-events: none; }
 
   /* ---------- editor ---------- */
   #editor { position: absolute; top: calc(var(--toolbar-h) + 6px); left: 10px; z-index: 50; width: min(560px, calc(100vw - 20px));
@@ -150,6 +155,7 @@
   </span>
   <span id="keys" title="按鍵盤 1–9、a–z 直接放大；0 或 Esc 回宮格"></span>
   <button class="btn" id="backBtn" hidden>↩ 回到宮格 (0 / Esc)</button>
+  <button class="btn" id="thumbBtn" hidden title="放大時隱藏 / 顯示下方小格（小格仍在背景靜音播放）"></button>
   <span id="note"></span>
   <span class="spacer"></span>
   <button class="btn" id="playAllBtn" title="讓所有停住的台重新播放">▶ 全部播放</button>
@@ -204,6 +210,7 @@
     focus: null,                     // key of focused tile
     audio: new Set(),                // keys of tiles with sound on (several allowed)
     chatOpen: store.get('chatOpen', true),
+    hideThumbs: store.get('hideThumbs', false),  // in focus mode: hide the thumbnail row
     chatKey: store.get('chatKey', null),
   };
   const tiles = new Map();           // key -> tile object
@@ -585,9 +592,13 @@
     });
 
     if (!n) { st.gridTemplateColumns = '1fr'; st.gridTemplateRows = '1fr'; return; }
+    const hide = !!state.focus && state.hideThumbs;
+    stage.classList.toggle('nothumbs', hide);
+    $('#thumbBtn').hidden = !state.focus;
+    $('#thumbBtn').textContent = state.hideThumbs ? '▦ 顯示小格' : '▭ 隱藏小格';
     if (state.focus) {
       const others = n - 1;
-      if (!others) { st.gridTemplateColumns = '1fr'; st.gridTemplateRows = '1fr'; return; }
+      if (!others || hide) { st.gridTemplateColumns = '1fr'; st.gridTemplateRows = '1fr'; return; }
       const perRow = Math.min(others, 8), rows = Math.ceil(others / perRow);
       st.gridTemplateColumns = `repeat(${perRow}, minmax(0, 1fr))`;
       st.gridTemplateRows = `minmax(0, 1fr) repeat(${rows}, ${rows === 1 ? '20%' : '15%'})`;
@@ -767,6 +778,7 @@
   $('#listInput').addEventListener('scroll', () => { $('#gutter').scrollTop = $('#listInput').scrollTop; });
   document.querySelectorAll('#gridSeg .btn').forEach((b) => (b.onclick = () => setGrid(+b.dataset.grid)));
   $('#backBtn').onclick = () => setFocus(null);
+  $('#thumbBtn').onclick = () => { state.hideThumbs = !state.hideThumbs; store.set('hideThumbs', state.hideThumbs); layout(); };
   $('#muteAllBtn').onclick = () => soloAudio(null);
   $('#playAllBtn').onclick = playAll;
   $('#chatBtn').onclick = () => { state.chatOpen = !state.chatOpen; syncChatPanel(); };
