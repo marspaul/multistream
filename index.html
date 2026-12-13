@@ -598,7 +598,12 @@
 
   // ---------- layout (never move tiles in the DOM: moving an iframe reloads it) ----------
   function capacity() { return state.grid * state.grid; }
-  function visibleStreams() { return state.streams.slice(0, capacity()); }
+  function visibleStreams() {
+    let n = Math.min(state.streams.length, capacity());
+    // focus mode has 2k+1 small cells; spare ones are filled with channels beyond the grid
+    if (state.focus && n > 1) n = Math.min(state.streams.length, 2 + 2 * focusSpan(n - 1));
+    return state.streams.slice(0, n);
+  }
 
   function render() {
     const vis = visibleStreams();
@@ -735,8 +740,7 @@
   function setFocus(key) {
     state.focus = key;
     if (key) { soloAudio(key); selectChat(key); }
-    layout();
-    renderChatTabs();
+    render();   // entering / leaving focus can load or unload the channels beyond the grid
   }
   function toggleFocus(key) { setFocus(state.focus === key ? null : key); }
 
