@@ -601,7 +601,7 @@
   function visibleStreams() {
     let n = Math.min(state.streams.length, capacity());
     // focus mode has 2k+1 small cells; spare ones are filled with channels beyond the grid
-    if (state.focus && n > 1) n = Math.min(state.streams.length, 2 + 2 * focusSpan(n - 1));
+    if (state.focus && n > 1) n = Math.min(state.streams.length, 1 + focusRoom(n - 1));
     return state.streams.slice(0, n);
   }
 
@@ -628,10 +628,15 @@
     emptyEl.style.display = vis.length ? 'none' : '';
   }
 
-  // Focus layout: the big tile spans k×k cells of a (k+1)×(k+1) grid of 16:9 cells, so the others
-  // fill the column on its right and the row below it (k=2 → 1 big + 5 small, k=4 → 1 big + 9 small).
+  // Focus layout: the big tile spans k×k cells of a side×side grid of 16:9 cells; the others fill
+  // the band on its right and below it. Up to 9 small: a 1-cell band (k=2 → 5 small, k=4 → 9 small).
+  // More than 9: a 2-cell band around a 3×3 big tile (16 small), so small tiles never go below 1/5.
   let focusGrid = null;   // { cols, rows } while in focus mode, for resizing
-  function focusSpan(others) { return Math.max(2, Math.ceil((others - 1) / 2)); }
+  function focusLayout(others) {
+    if (others <= 9) { const k = Math.max(2, Math.ceil((others - 1) / 2)); return { k, side: k + 1 }; }
+    return { k: 3, side: 5 };
+  }
+  function focusRoom(others) { const { k, side } = focusLayout(others); return side * side - k * k; }
 
   function layout() {
     guardPlayback();
@@ -642,7 +647,8 @@
 
     const hide = !!state.focus && state.hideThumbs;
     const others = n - 1;
-    const k = state.focus ? (hide || !others ? 1 : focusSpan(others)) : 0;
+    const fl = state.focus && !hide && others ? focusLayout(others) : { k: 1, side: 1 };
+    const k = state.focus ? fl.k : 0;
     tiles.forEach((t) => {
       const f = t.key === state.focus;
       t.el.classList.toggle('focused', f);
@@ -661,9 +667,9 @@
       return;
     }
     if (state.focus) {
-      const side = k === 1 ? 1 : k + 1;
+      const side = fl.side;
       focusGrid = { cols: side, rows: side };
-      syncSlots(k === 1 ? 0 : side * side - k * k - others);
+      syncSlots(side === 1 ? 0 : side * side - k * k - others);
       sizeFocusGrid();
     } else {
       focusGrid = null;
