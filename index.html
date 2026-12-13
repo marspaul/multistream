@@ -623,6 +623,11 @@
     emptyEl.style.display = vis.length ? 'none' : '';
   }
 
+  // Focus layout: the big tile spans k×k cells of a (k+1)×(k+1) grid of 16:9 cells, so the others
+  // fill the column on its right and the row below it (k=2 → 1 big + 5 small, k=4 → 1 big + 9 small).
+  let focusGrid = null;   // { cols, rows } while in focus mode, for resizing
+  function focusSpan(others) { return Math.max(2, Math.ceil((others - 1) / 2)); }
+
   function layout() {
     guardPlayback();
     const n = tiles.size, st = stage.style;
@@ -630,36 +635,57 @@
     $('#backBtn').hidden = !state.focus;
     document.querySelectorAll('#gridSeg .btn').forEach((b) => b.classList.toggle('on', +b.dataset.grid === state.grid && !state.focus));
 
+    const hide = !!state.focus && state.hideThumbs;
+    const others = n - 1;
+    const k = state.focus ? (hide || !others ? 1 : focusSpan(others)) : 0;
     tiles.forEach((t) => {
       const f = t.key === state.focus;
       t.el.classList.toggle('focused', f);
-      t.el.style.gridColumn = f ? '1 / -1' : '';
-      t.el.style.gridRow = f ? '1' : '';
+      t.el.style.gridColumn = f ? `1 / span ${k}` : '';
+      t.el.style.gridRow = f ? `1 / span ${k}` : '';
       const wantHigh = f;
       if (t.wantHigh !== wantHigh) { t.wantHigh = wantHigh; if (t.s.type === 'tw') scheduleTwQuality(t); }
     });
 
-    syncSlots(!n || state.focus ? 0 : Math.ceil(n / state.grid) * state.grid - n);
-    if (!n) { st.gridTemplateColumns = '1fr'; st.gridTemplateRows = '1fr'; return; }
-    const hide = !!state.focus && state.hideThumbs;
     stage.classList.toggle('nothumbs', hide);
     $('#thumbBtn').hidden = !state.focus;
     $('#thumbBtn').textContent = state.hideThumbs ? '▦ 顯示小格' : '▭ 隱藏小格';
+    if (!n) {
+      focusGrid = null; syncSlots(0);
+      st.gridTemplateColumns = '1fr'; st.gridTemplateRows = '1fr'; st.justifyContent = st.alignContent = '';
+      return;
+    }
     if (state.focus) {
-      const others = n - 1;
-      if (!others || hide) { st.gridTemplateColumns = '1fr'; st.gridTemplateRows = '1fr'; return; }
-      const perRow = Math.min(others, 8), rows = Math.ceil(others / perRow);
-      st.gridTemplateColumns = `repeat(${perRow}, minmax(0, 1fr))`;
-      st.gridTemplateRows = `minmax(0, 1fr) repeat(${rows}, ${rows === 1 ? '20%' : '15%'})`;
+      const side = k === 1 ? 1 : k + 1;
+      focusGrid = { cols: side, rows: side };
+      syncSlots(k === 1 ? 0 : side * side - k * k - others);
+      sizeFocusGrid();
     } else {
+      focusGrid = null;
+      syncSlots(Math.ceil(n / state.grid) * state.grid - n);
       const cols = state.grid, rows = Math.max(1, Math.ceil(n / cols));
       st.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
       st.gridTemplateRows = `repeat(${rows}, minmax(0, 1fr))`;
+      st.justifyContent = st.alignContent = '';
     }
   }
 
+  // largest 16:9 cells that fit the stage; the whole grid is centered, so no tile gets black bars
+  const GAP = 3;
+  function sizeFocusGrid() {
+    if (!focusGrid) return;
+    const { cols, rows } = focusGrid, st = stage.style;
+    const w = stage.clientWidth - 2 * GAP, h = stage.clientHeight - 2 * GAP;
+    const cw = Math.floor(Math.min((w - GAP * (cols - 1)) / cols, ((h - GAP * (rows - 1)) / rows) * 16 / 9));
+    const ch = Math.floor(cw * 9 / 16);
+    st.gridTemplateColumns = `repeat(${cols}, ${Math.max(cw, 1)}px)`;
+    st.gridTemplateRows = `repeat(${rows}, ${Math.max(ch, 1)}px)`;
+    st.justifyContent = st.alignContent = 'center';
+  }
+  new ResizeObserver(() => sizeFocusGrid()).observe(stage);
+
   // ---------- empty cells → add a channel ----------
-  // Only fills the gaps in the last row, so the tile size never changes.
+  // Grid mode: only the gaps in the last row, so the tile size never changes. Focus mode: unused cells.
   const slots = [];
   function syncSlots(count) {
     while (slots.length > count) slots.pop().remove();
