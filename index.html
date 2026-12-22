@@ -15,6 +15,7 @@
     --accent: #a970ff;
     --yt: #ff3b3b;
     --tw: #a970ff;
+    --kick: #53fc18;
     --toolbar-h: 42px;
     --chat-w: 340px;
   }
@@ -32,6 +33,7 @@
   #toolbar { overflow-x: auto; overflow-y: hidden; }
   #toolbar > * { flex: none; }
   .btn { white-space: nowrap; }
+  .btn small { font-size: inherit; }
   .btn { background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; }
   .btn:hover { border-color: #4a4a55; }
   .btn.on { background: var(--accent); border-color: var(--accent); color: #fff; }
@@ -42,8 +44,8 @@
   .spacer { flex: 1; }
   #note { color: var(--muted); }
   #backBtn[hidden], #thumbBtn[hidden] { display: none; }
-  /* hidden thumbnails stay mounted and playing (moving/removing them would reload the player and may
-     trigger another pre-roll); they are just shrunk out of sight */
+  /* hidden thumbnails stay mounted (removing them would reload the player and may trigger another pre-roll);
+     Twitch stops players this small, and watch() resumes them once they are shown again */
   #stage { position: relative; }
   #stage.nothumbs .tile:not(.focused) { position: absolute; right: 0; bottom: 0; width: 2px; height: 2px;
     opacity: .01; pointer-events: none; }
@@ -68,36 +70,61 @@
   #editor .row { display: flex; gap: 8px; margin-top: 8px; align-items: center; }
   #editor .err { color: #ff8080; white-space: pre-wrap; flex: 1; }
 
+  /* ---------- saved lists ---------- */
+  #presets { position: absolute; top: calc(var(--toolbar-h) + 6px); z-index: 50; width: min(340px, calc(100vw - 20px)); max-height: 70vh;
+    overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; box-shadow: 0 12px 40px rgba(0,0,0,.6); }
+  #presets[hidden], #sharedRow[hidden] { display: none; }
+  #presets form { display: flex; gap: 6px; }
+  #presets input { flex: 1; min-width: 0; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; font: inherit; }
+  #sharedRow { margin-bottom: 10px; padding: 8px; border-radius: 6px; background: var(--panel-2); }
+  #sharedRow .btn { margin-top: 6px; }
+  .preset { display: flex; gap: 6px; margin-top: 6px; }
+  .preset .load { flex: 1; min-width: 0; display: flex; justify-content: space-between; gap: 8px; text-align: left; }
+  .preset .load span:first-child { overflow: hidden; text-overflow: ellipsis; }
+  .preset .load span:last-child { color: var(--muted); }
+  #master { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); }
+  #master input { width: 90px; accent-color: var(--accent); }
+  #master output { width: 36px; }
+  @media (max-width: 1700px) {      /* make room so every button stays visible */
+    #toolbar { gap: 4px; scrollbar-width: thin; }
+    #toolbar .btn { padding: 4px 7px; }
+    #toolbar .brand, #master output { display: none; }
+    #master input { width: 60px; }
+    #backBtn small { display: none; }
+  }
+
   /* ---------- main ---------- */
   #main { flex: 1; min-height: 0; display: flex; }
   #stage { flex: 1; min-width: 0; display: grid; gap: 3px; padding: 3px; }
   #empty { margin: auto; color: var(--muted); text-align: center; grid-column: 1 / -1; grid-row: 1 / -1; }
 
   .tile { position: relative; min-width: 0; min-height: 0; background: #000; overflow: hidden; border-radius: 3px; }
-  .tile .player, .tile .player iframe, .tile > iframe { position: absolute; inset: 0; width: 100% !important; height: 100% !important; border: 0; }
+  /* Nothing may cover a Twitch player: Chromium lets Twitch detect it and Twitch then stops the stream. So the
+     controls sit in a header strip above the video, and the click layer over it has opacity 0 (doesn't count). */
+  .tile .player { position: absolute; top: var(--head); left: 0; width: 100% !important; height: calc(100% - var(--head)) !important; border: 0; }
+  .tile .player iframe { position: absolute; inset: 0; width: 100% !important; height: 100% !important; border: 0; }
+  #stage { --head: 26px; }
+  #stage.focus { --head: 20px; }     /* = FOCUS_HEAD in the script */
   .tile.audio { outline: 2px solid var(--accent); outline-offset: -2px; }
 
-  /* top control bar on each tile */
-  .bar { position: absolute; top: 0; left: 0; right: 0; z-index: 3; display: flex; align-items: center; gap: 4px;
-    height: 28px; padding: 0 4px 0 8px; background: linear-gradient(rgba(0,0,0,.85), rgba(0,0,0,.55));
-    opacity: 0; transition: opacity .15s; }
-  .tile:hover .bar, .tile.audio .bar.peek { opacity: 1; }
+  /* header strip of each tile */
+  .bar { position: absolute; top: 0; left: 0; right: 0; height: var(--head); display: flex; align-items: center; gap: 3px;
+    padding: 0 3px 0 28px; background: var(--panel); }
+  .tile.audio .bar { background: #3b2560; }
   .bar .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: zoom-in; }
   .bar .name::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; vertical-align: 0; }
   .tile[data-type="tw"] .bar .name::before { background: var(--tw); }
   .tile[data-type^="yt"] .bar .name::before { background: var(--yt); }
-  .bar button { background: rgba(255,255,255,.08); border: 0; border-radius: 4px; width: 26px; height: 22px; padding: 0; }
+  .tile[data-type="kick"] .bar .name::before { background: var(--kick); }
+  .bar button { background: rgba(255,255,255,.08); border: 0; border-radius: 4px; width: 24px; height: calc(var(--head) - 4px); padding: 0; line-height: 1; }
   .bar button:hover { background: rgba(255,255,255,.22); }
-  .tile .badge { position: absolute; top: 4px; right: 4px; z-index: 2; background: var(--accent);
-    border-radius: 4px; padding: 2px 4px; line-height: 0; pointer-events: none; }
-  .tile:hover .badge { display: none; }
   .ico { width: 16px; height: 16px; vertical-align: -3px; }
   .ico .slash { stroke: #ff5c5c; }
 
   /* colored channel key: always visible in the tile's top-left corner */
   .kchip { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px; padding: 0 4px;
     border-radius: 4px; font-weight: 700; font-size: 13px; color: #fff; text-transform: uppercase; text-shadow: 0 1px 1px rgba(0,0,0,.5); }
-  .tile > .kchip { position: absolute; top: 4px; left: 4px; z-index: 6; cursor: grab; box-shadow: 0 1px 4px rgba(0,0,0,.6); touch-action: none; }
+  .tile > .kchip { position: absolute; top: 2px; left: 2px; height: calc(var(--head) - 4px); z-index: 6; cursor: grab; touch-action: none; }
   /* drag a number chip onto another tile to swap positions */
   body.dragging, body.dragging * { cursor: grabbing !important; user-select: none; }
   /* from the moment a chip is pressed, cover every player so the iframes can't swallow the drag */
@@ -106,8 +133,6 @@
   #keys .kchip.drop-target { outline: 2px dashed #fff; outline-offset: 1px; }
   .drag-ghost { position: fixed; z-index: 100; pointer-events: none; transform: translate(-50%, -50%) scale(1.3);
     box-shadow: 0 4px 14px rgba(0,0,0,.7); }
-  .tile .bar { padding-left: 30px; }
-  #stage.focus .tile:not(.focused) > .kchip { top: 1px; left: 1px; height: 20px; }
   #keys { display: inline-flex; gap: 3px; margin-left: 4px; }
   #keys .kchip { border: 0; cursor: grab; opacity: .85; touch-action: none; }
   #keys .kchip:hover { opacity: 1; }
@@ -115,22 +140,26 @@
   .tile.focused { box-shadow: inset 0 0 0 2px var(--kc); }
 
   /* thumbnails in focus mode: whole tile is a click target */
-  .catcher { display: none; position: absolute; inset: 28px 0 0 0; z-index: 2; cursor: zoom-in; }
-  #stage.focus .tile:not(.focused) .catcher { display: block; inset: 0; }
-  #stage.focus .tile:not(.focused) .bar { opacity: 1; height: 22px; font-size: 12px; }
+  .catcher { display: none; position: absolute; inset: var(--head) 0 0 0; z-index: 2; cursor: zoom-in; opacity: 0; }
+  #stage.focus .tile:not(.focused) .catcher { display: block; }
+  #stage.focus .tile:not(.focused) .bar { font-size: 12px; }
   #stage.focus .tile:not(.focused) .bar button:not(.b-mute):not(.b-del):not(.b-swap):not(.b-reload) { display: none; }
 
   /* replace-channel UI */
   .offline-cta { display: none; position: absolute; left: 50%; bottom: 14%; transform: translateX(-50%); z-index: 4;
     align-items: center; gap: 8px; padding: 6px 8px 6px 12px; border-radius: 8px; background: rgba(0,0,0,.8); white-space: nowrap; }
   .tile.offline .offline-cta { display: flex; }
-  .swap { position: absolute; top: 30px; left: 6px; right: 6px; z-index: 6; display: flex; flex-wrap: wrap; gap: 6px;
+  .swap { position: absolute; top: calc(var(--head) + 4px); left: 6px; right: 6px; z-index: 6; display: flex; flex-wrap: wrap; gap: 6px;
     padding: 8px; border-radius: 8px; background: var(--panel); border: 1px solid var(--accent); box-shadow: 0 6px 20px rgba(0,0,0,.6); }
   .swap[hidden] { display: none; }
   .swap input { flex: 1; min-width: 120px; background: var(--bg); color: var(--text); border: 1px solid var(--line);
     border-radius: 6px; padding: 4px 8px; font: 13px ui-monospace, Menlo, monospace; }
   .swap-err { flex-basis: 100%; color: #ff8080; font-size: 12px; }
   .swap-err:empty { display: none; }
+  /* Twitch stops players smaller than about 300×150 */
+  .small-hint { display: none; position: absolute; inset: auto 0 0 0; z-index: 3; padding: 3px 6px; background: rgba(0,0,0,.85);
+    color: #ffd27a; font-size: 11px; text-align: center; pointer-events: none; }
+  .tile.toosmall .small-hint { display: block; }
   /* empty grid cells: click to add a channel */
   .slot { position: relative; min-width: 0; min-height: 0; border-radius: 3px; border: 2px dashed #2a2f3a; background: #0b0d12;
     display: flex; align-items: center; justify-content: center; color: var(--muted); cursor: pointer; }
@@ -141,7 +170,6 @@
   .slot.open { cursor: default; border-style: solid; border-color: var(--accent); }
   .slot.open .plus { display: none; }
   .slot .swap { top: 50%; transform: translateY(-50%); }
-  #stage.focus .tile:not(.focused) .bar .name { pointer-events: none; }
   #stage.focus .tile.focused .bar .name { cursor: zoom-out; }
 
   /* ---------- chat ---------- */
@@ -157,7 +185,8 @@
   #chatBody iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
   #chatMsg { padding: 16px; color: var(--muted); }
 
-  #toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: var(--accent); color: #fff;
+  /* sits over the toolbar, never over a player */
+  #toast { position: fixed; top: 6px; white-space: nowrap; max-width: 96vw; overflow: hidden; text-overflow: ellipsis; left: 50%; transform: translateX(-50%); background: var(--accent); color: #fff;
     padding: 6px 14px; border-radius: 6px; z-index: 99; opacity: 0; transition: opacity .2s; pointer-events: none; }
   #toast.show { opacity: 1; }
 </style>
@@ -166,18 +195,20 @@
 <div id="toolbar">
   <span class="brand">Multi<b>Stream</b></span>
   <button class="btn" id="editBtn">＋ 編輯清單</button>
+  <button class="btn" id="presetBtn" title="儲存 / 切換整組頻道">☰ 我的清單</button>
   <span class="seg" id="gridSeg">
     <button class="btn" data-grid="2">2×2</button>
     <button class="btn" data-grid="3">3×3</button>
     <button class="btn" data-grid="4">4×4</button>
   </span>
   <span id="keys" title="按鍵盤 1–9、a–z 直接放大；0 或 Esc 回宮格"></span>
-  <button class="btn" id="backBtn" hidden>↩ 回到宮格 (0 / Esc)</button>
-  <button class="btn" id="thumbBtn" hidden title="放大時隱藏 / 顯示下方小格（小格仍在背景靜音播放）"></button>
+  <button class="btn" id="backBtn" hidden>↩ 回到宮格<small> (0 / Esc)</small></button>
+  <button class="btn" id="thumbBtn" hidden title="放大時隱藏 / 顯示小格（隱藏時 Twitch 會停播，顯示後自動續播）"></button>
   <span id="note"></span>
   <span class="spacer"></span>
   <button class="btn" id="playAllBtn" title="讓所有停住的台重新播放">▶ 全部播放</button>
   <button class="btn" id="muteAllBtn" title="全部靜音"></button>
+  <label id="master" title="總音量：等比例調整所有開著聲音的台（Kick 除外）">音量<input type="range" min="0" max="200" step="5"><output></output></label>
   <button class="btn" id="shareBtn" title="複製目前清單的網址">🔗 分享連結</button>
   <button class="btn" id="chatBtn">💬 聊天室</button>
 </div>
@@ -186,7 +217,8 @@
   <p class="help">一行一個（也可用空白或逗號分隔）。支援：<br>
     Twitch：<code>https://www.twitch.tv/頻道</code>、<code>tw:頻道</code>、或直接打頻道名<br>
     YouTube：直播／影片網址（<code>watch?v=</code>、<code>youtu.be/</code>、<code>/live/</code>）、<code>yt:影片ID</code>、
-    頻道網址 <code>/channel/UC…</code> 或 <code>ytc:UC…</code>（播該頻道正在進行的直播）</p>
+    頻道網址 <code>/channel/UC…</code> 或 <code>ytc:UC…</code>（播該頻道正在進行的直播）<br>
+    Kick：<code>https://kick.com/頻道</code>、<code>kick:頻道</code></p>
   <p class="help">左邊彩色編號 = 畫面上的編號和快捷鍵；淡色表示超出目前宮格，不會載入。</p>
   <div class="ed-wrap">
     <div class="gcol"><div id="gutter"></div></div>
@@ -199,8 +231,14 @@
   </div>
 </div>
 
+<div id="presets" hidden>
+  <div id="sharedRow" hidden>現在是網址帶來的清單，你自己的清單沒有被蓋掉。<br><button class="btn" id="mineBtn">↩ 回到我的清單</button></div>
+  <form id="presetForm"><input id="presetName" maxlength="40" placeholder="取個名字，儲存目前的清單"><button class="btn on">儲存</button></form>
+  <div id="presetList"></div>
+</div>
+
 <div id="main">
-  <div id="stage"><div id="empty">還沒有直播。按左上角「＋ 編輯清單」貼上 Twitch / YouTube 網址。</div></div>
+  <div id="stage"><div id="empty">還沒有直播。按左上角「＋ 編輯清單」貼上 Twitch / YouTube / Kick 網址。</div></div>
   <aside id="chat">
     <div id="chatTabs"></div>
     <div id="chatBody"><div id="chatMsg">沒有可顯示的聊天室</div></div>
@@ -223,13 +261,15 @@
 
   // ---------- state ----------
   const state = {
-    streams: [],                     // [{type:'tw'|'yt'|'ytc', id}]
+    streams: [],                     // [{type:'tw'|'yt'|'ytc'|'kick', id}]
     grid: store.get('grid', 3),
     focus: null,                     // key of focused tile
     audio: new Set(),                // keys of tiles with sound on (several allowed)
     chatOpen: store.get('chatOpen', true),
     hideThumbs: store.get('hideThumbs', false),  // in focus mode: hide the thumbnail row
     chatKey: store.get('chatKey', null),
+    master: store.get('master', 100),             // overall volume in %, scales every channel's own volume
+    shared: false,                   // showing a list from a link that differs from the saved one
   };
   const tiles = new Map();           // key -> tile object
   const keyOf = (s) => s.type + ':' + s.id;
@@ -247,18 +287,20 @@
   const TW_RE = /^[a-z0-9_]{2,25}$/i;
   const YT_ID_RE = /^[\w-]{11}$/;
   const UC_RE = /^UC[\w-]{22}$/;
+  const KICK_RE = /^[a-z0-9_-]{2,40}$/i;
 
   function parseToken(raw) {
     let t = raw.trim();
     if (!t) return null;
     let m;
     if ((m = t.match(/^(tw|twitch):(.+)$/i))) return TW_RE.test(m[2]) ? { type: 'tw', id: m[2].toLowerCase() } : { error: raw };
+    if ((m = t.match(/^kick:(.+)$/i))) return KICK_RE.test(m[1]) ? { type: 'kick', id: m[1].toLowerCase() } : { error: raw };
     if ((m = t.match(/^ytc:(.+)$/i))) return UC_RE.test(m[1]) ? { type: 'ytc', id: m[1] } : { error: raw };
     if ((m = t.match(/^(yt|youtube):(.+)$/i))) {
       if (UC_RE.test(m[2])) return { type: 'ytc', id: m[2] };
       return YT_ID_RE.test(m[2]) ? { type: 'yt', id: m[2] } : { error: raw };
     }
-    const looksUrl = /^https?:\/\//i.test(t) || /^(www\.|m\.)?(twitch\.tv|youtube\.com|youtu\.be)\//i.test(t);
+    const looksUrl = /^https?:\/\//i.test(t) || /^(www\.|m\.)?(twitch\.tv|youtube\.com|youtu\.be|kick\.com)\//i.test(t);
     if (looksUrl) {
       let u;
       try { u = new URL(/^https?:/i.test(t) ? t : 'https://' + t); } catch { return { error: raw }; }
@@ -267,6 +309,10 @@
       if (host === 'twitch.tv') {
         let ch = seg[0] === 'popout' || seg[0] === 'embed' ? seg[1] : seg[0];
         return ch && TW_RE.test(ch) && !['videos', 'directory', 'clip'].includes(ch) ? { type: 'tw', id: ch.toLowerCase() } : { error: raw };
+      }
+      if (host === 'kick.com' || host === 'player.kick.com') {
+        const ch = seg[0] === 'popout' ? seg[1] : seg[0];
+        return ch && KICK_RE.test(ch) && !['browse', 'category', 'categories', 'following', 'video', 'clips'].includes(ch) ? { type: 'kick', id: ch.toLowerCase() } : { error: raw };
       }
       if (host === 'youtu.be') return seg[0] && YT_ID_RE.test(seg[0]) ? { type: 'yt', id: seg[0] } : { error: raw };
       if (host === 'youtube.com' || host === 'youtube-nocookie.com') {
@@ -299,27 +345,28 @@
     return { out, errs };
   }
 
-  const toLine = (s) => s.type === 'tw' ? `https://www.twitch.tv/${s.id}`
+  const toLine = (s) => s.type === 'tw' ? `https://www.twitch.tv/${s.id}` : s.type === 'kick' ? `https://kick.com/${s.id}`
     : s.type === 'yt' ? `https://youtu.be/${s.id}` : `https://www.youtube.com/channel/${s.id}`;
 
   // ---------- script loaders ----------
   let twReady = null, ytReady = null;
-  function loadTwitch() {
-    return twReady ||= new Promise((res, rej) => {
+  function loadScript(src) {
+    return new Promise((res, rej) => {
       const s = document.createElement('script');
-      s.src = 'https://player.twitch.tv/js/embed/v1.js';
-      s.onload = () => res(window.Twitch); s.onerror = rej;
+      s.src = src; s.onload = res; s.onerror = () => { s.remove(); rej(new Error(src)); };
       document.head.appendChild(s);
     });
   }
+  // a failed load is forgotten, so ↻ can try again
+  function loadTwitch() {
+    return twReady ||= loadScript('https://player.twitch.tv/js/embed/v1.js').then(() => window.Twitch)
+      .catch((e) => { twReady = null; throw e; });
+  }
   function loadYouTube() {
-    return ytReady ||= new Promise((res) => {
-      const prev = window.onYouTubeIframeAPIReady;
-      window.onYouTubeIframeAPIReady = () => { prev && prev(); res(window.YT); };
-      const s = document.createElement('script');
-      s.src = 'https://www.youtube.com/iframe_api';
-      document.head.appendChild(s);
-    });
+    return ytReady ||= new Promise((res, rej) => {
+      window.onYouTubeIframeAPIReady = () => res(window.YT);
+      loadScript('https://www.youtube.com/iframe_api').catch(rej);
+    }).catch((e) => { ytReady = null; throw e; });
   }
 
   // ---------- Twitch quality ----------
@@ -343,15 +390,19 @@
       pick = sized.find((q) => q.h === GRID_HEIGHT) || sized.sort((a, b) => Math.abs(a.h - GRID_HEIGHT) - Math.abs(b.h - GRID_HEIGHT))[0];
     }
     if (!pick) return false;
-    try { if (p.getQuality() !== pick.value) p.setQuality(pick.value); } catch { return false; }
-    return true;
+    try { if (p.getQuality() === pick.value) return true; p.setQuality(pick.value); } catch {}
+    return false;                     // not confirmed yet: watch() checks again
   }
-  function scheduleTwQuality(tile) {
-    // qualities aren't known until the stream actually plays; retry a few times
-    clearTimeout(tile.qTimer);
-    let n = 0;
-    const tick = () => { if (!tiles.has(tile.key)) return; applyTwQuality(tile); if (++n < 5) tile.qTimer = setTimeout(tick, 2500); };
-    tick();
+  // Set the quality once per player / size change, then leave it alone so a manual choice in the player sticks.
+  function resetTwQuality(tile) { tile.qTries = 10; }
+  // Never during an ad: changing the quality then freezes the ad for good. Twitch has no ad event, but an ad
+  // reports no broadcaster latency and a duration of 0, unlike the live stream (measured).
+  function showsAd(tile) {
+    try { return !(tile.player.getPlaybackStats().hlsLatencyBroadcaster > 0) || tile.player.getDuration() === 0; } catch { return true; }
+  }
+  function settleTwQuality(tile) {
+    tile.livePolls = showsAd(tile) ? 0 : (tile.livePolls || 0) + 1;
+    if (tile.qTries > 0 && tile.livePolls >= 2) tile.qTries = applyTwQuality(tile) ? 0 : tile.qTries - 1;
   }
 
   // ---------- tiles ----------
@@ -373,9 +424,10 @@
         <button class="b-del" title="移除">✕</button>
       </div>
       <div class="catcher" title="點一下放大"></div>
-      <div class="offline-cta"><span>已離線</span><button class="btn on">⇄ 替換頻道</button></div>
+      <div class="small-hint">格子太小，Twitch 停播了</div>
+      <div class="offline-cta"><span></span><button class="btn on">⇄ 替換頻道</button></div>
       <form class="swap" hidden>
-        <input placeholder="貼上新的 Twitch / YouTube 網址，Enter 替換" spellcheck="false">
+        <input placeholder="貼上新的 Twitch / YouTube / Kick 網址，Enter 替換" spellcheck="false">
         <button class="btn on">替換</button>
         <button type="button" class="btn s-cancel">取消</button>
         <div class="swap-err"></div>
@@ -385,7 +437,7 @@
     const kc = el.querySelector('.kchip');
     kc.onclick = () => { if (!justDragged()) toggleFocus(key); };
     kc.addEventListener('pointerdown', (e) => startChipDrag(e, key));
-    const tile = { key, s, el, player: null, label: s.type === 'tw' ? s.id : s.id, wantHigh: false, liveVideoId: s.type === 'yt' ? s.id : null };
+    const tile = { key, s, el, player: null, label: s.id, wantHigh: false, want: true, liveVideoId: s.type === 'yt' ? s.id : null };
     tiles.set(key, tile);
     setLabel(tile, tile.label);
 
@@ -400,24 +452,53 @@
     el.querySelector('.offline-cta button').onclick = () => openSwap(tile);
     const form = el.querySelector('.swap'), input = form.querySelector('input');
     form.onsubmit = (e) => { e.preventDefault(); submitSwap(tile); };
-    form.querySelector('.s-cancel').onclick = () => { form.hidden = true; };
-    input.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); form.hidden = true; } });
+    const close = () => { form.hidden = true; guardPlayback(); };
+    form.querySelector('.s-cancel').onclick = close;
+    input.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } });
 
     stage.appendChild(el);
 
-    if (s.type === 'tw') {
-      mountTwitch(tile);
-    } else {
-      mountYouTube(tile);
-    }
+    mount(tile);
     return tile;
+  }
+
+  function mount(tile) {
+    tile.want = true;                 // should be playing (false once the user pauses it)
+    setOffline(tile, '');
+    if (tile.s.type === 'tw') mountTwitch(tile);
+    else if (tile.s.type === 'kick') mountKick(tile);
+    else mountYouTube(tile);
+  }
+  // put a new player element in place of the old one, then let the old player clean up its listeners
+  function replacePlayer(tile, node) {
+    const old = tile.player;
+    node.classList.add('player');
+    node.id = 'p' + (++uid);
+    tile.player = null;
+    tile.volApplied = null;
+    tile.el.querySelector('.player').replaceWith(node);
+    try { old && old.destroy(); } catch {}
+  }
+  function setOffline(tile, why) {
+    tile.el.classList.toggle('offline', !!why);
+    if (why) tile.el.querySelector('.offline-cta span').textContent = why;
+  }
+
+  // Kick has no player API: sound is a URL parameter, so turning it on or off reloads the iframe
+  function mountKick(tile) {
+    const f = document.createElement('iframe');
+    tile.kickSound = state.audio.has(tile.key);
+    f.src = `https://player.kick.com/${tile.s.id}?autoplay=true&muted=${!tile.kickSound}`;
+    f.allow = 'autoplay; encrypted-media; picture-in-picture; fullscreen';
+    f.allowFullscreen = true;
+    replacePlayer(tile, f);
+    syncMute(tile);
   }
 
   // (re)build the YouTube player: we create the iframe ourselves (works for both a video id and a
   // channel's live stream), then attach the IFrame API to it
   function mountYouTube(tile) {
     const s = tile.s;
-    const old = tile.el.querySelector('.player');
     const f = document.createElement('iframe');
     const base = s.type === 'yt' ? `https://www.youtube.com/embed/${s.id}` : `https://www.youtube.com/embed/live_stream`;
     const q = new URLSearchParams({ autoplay: '1', mute: '1', playsinline: '1', enablejsapi: '1', rel: '0', origin: location.origin });
@@ -425,55 +506,43 @@
     f.src = `${base}?${q}`;
     f.allow = 'autoplay; encrypted-media; picture-in-picture; fullscreen';
     f.allowFullscreen = true;
-    f.className = 'player';
-    f.id = 'p' + (++uid);
-    old.replaceWith(f);
-    tile.player = null;
+    replacePlayer(tile, f);
     loadYouTube().then((YT) => {
       if (!tiles.has(tile.key) || !f.isConnected) return;
       tile.player = new YT.Player(f.id, { events: {
-        onReady: (e) => { try { e.target.setVolume(DEFAULT_VOLUME); } catch {} syncMute(tile); refreshYtInfo(tile); },
-        onStateChange: () => refreshYtInfo(tile),
+        onReady: () => { syncMute(tile); refreshYtInfo(tile); },
+        onStateChange: (e) => {
+          refreshYtInfo(tile);
+          if (e.data === YT.PlayerState.ENDED) setOffline(tile, '已結束');
+          else if (e.data === YT.PlayerState.PLAYING) setOffline(tile, '');
+        },
+        onError: (e) => setOffline(tile, [101, 150, 153].includes(e.data) ? '這部影片不能嵌入播放' : '無法播放'),
       } });
-    });
+    }).catch(() => {});               // the plain iframe still plays, only our controls are missing
   }
 
   // manual "reload just this tile" (e.g. stuck on an ad screen); may show a pre-roll ad again
   function reloadTile(tile) {
     guardPlayback();
-    tile.s.type === 'tw' ? mountTwitch(tile) : mountYouTube(tile);
+    mount(tile);
     toast(`重新載入「${tile.label}」`);
   }
 
   // (re)build the Twitch player inside the tile. Only the inner player is replaced; the tile itself never moves.
   function mountTwitch(tile) {
-    const old = tile.el.querySelector('.player');
     const host = document.createElement('div');
-    host.className = 'player';
-    host.id = 'p' + (++uid);
-    // keep the user's volume across automatic rebuilds
-    try { if (tile.player && tile.volSet && !tile.player.getMuted()) tile.vol = tile.player.getVolume(); } catch {}
-    old.replaceWith(host);
-    tile.player = null;
-    tile.volSet = false;
-    tile.started = false;
-    tile.el.classList.remove('offline');
+    replacePlayer(tile, host);
+    tile.started = false;             // has this player ever been seen playing?
+    resetTwQuality(tile);
     loadTwitch().then((Twitch) => {
       if (!tiles.has(tile.key) || !host.isConnected) return;
       const p = new Twitch.Player(host.id, { channel: tile.s.id, parent: [HOST], width: '100%', height: '100%', autoplay: true, muted: true });
       tile.player = p;
-      p.addEventListener(Twitch.Player.READY, () => {
-        try { p.setVolume(tile.vol || DEFAULT_VOLUME / 100); } catch {}
-        syncMute(tile);
-        scheduleTwQuality(tile);
-        // logged-in players may ignore `muted: true` and get blocked; nudge them once they are ready
-        setTimeout(() => { try { if (p.isPaused()) { p.setMuted(!state.audio.has(tile.key)); p.play(); } } catch {} }, 2500);
-      });
-      p.addEventListener(Twitch.Player.PLAYING, () => { tile.started = true; scheduleTwQuality(tile); });
-      p.addEventListener(Twitch.Player.OFFLINE, () => tile.el.classList.add('offline'));
-      p.addEventListener(Twitch.Player.ONLINE, () => tile.el.classList.remove('offline'));
+      p.addEventListener(Twitch.Player.READY, () => { syncMute(tile); guardPlayback(); });
+      p.addEventListener(Twitch.Player.OFFLINE, () => setOffline(tile, '已離線'));
+      p.addEventListener(Twitch.Player.ONLINE, () => setOffline(tile, ''));
       p.addEventListener(Twitch.Player.PLAYBACK_BLOCKED, () => onPlaybackBlocked(tile));
-    }).catch(() => { host.textContent = 'Twitch 播放器載入失敗'; });
+    }).catch(() => { host.textContent = 'Twitch 播放器載入失敗，按 ↻ 重試'; });
   }
 
   function refreshYtInfo(tile) {
@@ -493,10 +562,27 @@
 
   function destroyTile(key) {
     const t = tiles.get(key); if (!t) return;
-    clearTimeout(t.qTimer);
     try { t.player && t.player.destroy && t.player.destroy(); } catch {}
     t.el.remove();
     tiles.delete(key);
+  }
+
+  // ---------- volume (each channel remembers its own; the toolbar slider scales all of them) ----------
+  const volumes = store.get('volumes', {}) || {};
+  function applyVolume(t) {
+    const base = Number.isFinite(volumes[t.key]) ? volumes[t.key] : DEFAULT_VOLUME;
+    const v = Math.min(100, Math.round(base * state.master / 100));
+    try { t.player.setVolume(t.s.type === 'tw' ? v / 100 : v); t.volApplied = v; t.volAt = Date.now(); } catch {}
+  }
+  // the user moved the volume slider inside a player: remember it for that channel
+  function learnVolume(t) {
+    if (!state.audio.has(t.key) || t.volApplied == null || !state.master || Date.now() - t.volAt < 4000) return;
+    if (playState(t) !== 'playing') return;        // Twitch reports stale values while stopped or muted
+    let v; try { v = t.s.type === 'tw' ? (t.player.getMuted() ? 0 : t.player.getVolume() * 100) : (t.player.isMuted() ? 0 : t.player.getVolume()); } catch { return; }
+    if (!(v >= 3) || Math.abs(v - t.volApplied) < 2) return;
+    t.volApplied = v;
+    volumes[t.key] = Math.min(100, Math.round(v * 100 / state.master));
+    store.set('volumes', volumes);
   }
 
   // ---------- audio ----------
@@ -504,81 +590,102 @@
     const on = state.audio.has(tile.key), p = tile.player;
     tile.el.classList.toggle('audio', on);
     tile.el.querySelector('.b-mute').innerHTML = on ? ICON_ON : ICON_OFF;
-    let badge = tile.el.querySelector('.badge');
-    if (on && !badge) { badge = document.createElement('div'); badge.className = 'badge'; badge.innerHTML = ICON_ON; tile.el.appendChild(badge); }
-    if (!on && badge) badge.remove();
+    if (tile.s.type === 'kick') { if (tile.kickSound !== on) mountKick(tile); return; }
     if (!p) return;
     try {
-      if (tile.s.type === 'tw') {
-        p.setMuted(!on);
-        if (on) {
-          // first unmute of this player starts at the default volume; later ones keep what the user set
-          if (!tile.volSet || p.getVolume() < 0.05) { p.setVolume(tile.vol || DEFAULT_VOLUME / 100); tile.volSet = true; }
-          p.play();
-        }
-      }
-      else if (p.mute) { if (on) { p.unMute(); if (p.getVolume() < 5) p.setVolume(DEFAULT_VOLUME); p.playVideo(); } else p.mute(); }
+      if (tile.s.type === 'tw') { p.setMuted(!on); if (on) { applyVolume(tile); p.play(); } }
+      else if (p.mute) { if (on) { p.unMute(); applyVolume(tile); p.playVideo(); } else p.mute(); }
     } catch {}
   }
-  function soloAudio(key) { guardPlayback(); state.audio = new Set(key ? [key] : []); tiles.forEach(syncMute); }
+  function soloAudio(key) { tiles.forEach(learnVolume); guardPlayback(); state.audio = new Set(key ? [key] : []); tiles.forEach(syncMute); }
   function toggleAudio(key) {
+    tiles.forEach(learnVolume);
     guardPlayback();
     state.audio.has(key) ? state.audio.delete(key) : state.audio.add(key);
     const t = tiles.get(key); if (t) syncMute(t);
   }
 
   // ---------- keep streams playing ----------
-  function isPaused(t) {
-    const p = t.player; if (!p) return false;
-    // a Twitch tile that never started (offline, content-warning screen) is not "paused" for our purposes
-    try {
-      if (t.s.type !== 'tw') return p.getPlayerState() === 2;
-      const paused = p.isPaused();
-      if (!paused) t.started = true;      // Twitch doesn't reliably fire PLAYING for autoplay, so learn it here
-      return t.started && paused;
-    } catch { return false; }
+  // Twitch stops a player that gets smaller than about 300×150 (measured; its docs ask for 400×300) or, in Chromium,
+  // that is covered by anything on the page. play() does nothing until that is over. So: avoid both, resume afterwards.
+  const MIN_W = 300, MIN_H = 150;
+  function fits(t) {
+    if (t.s.type !== 'tw') return true;
+    const v = t.el.querySelector('.player');
+    return v.offsetWidth >= MIN_W && v.offsetHeight >= MIN_H;
   }
-  setInterval(() => tiles.forEach(isPaused), 2000);
-  // force = the user asked for it ("全部播放"): also try tiles we never saw playing
+  const covered = (t) => !t.el.querySelector('.swap').hidden || panelOpen();
+  const panelOpen = () => !$('#editor').hidden || !$('#presets').hidden;
+  // Twitch's isPaused() says false for a player that never started, so look at the playback state instead
+  function playState(t) {
+    try {
+      const st = t.player.getPlayerState();
+      if (t.s.type !== 'tw') return st === 1 ? 'playing' : st === 3 ? 'busy' : 'stopped';
+      return !st.playback ? 'unknown' : st.playback === 'Playing' ? 'playing' : st.playback === 'Buffering' ? 'busy' : 'stopped';
+    } catch { return 'unknown'; }
+  }
+
+  // For a short while after each layout / audio change, resume tiles that should be playing but got stopped.
+  // Outside that window a stop is the user's own pause, which later changes must not undo.
+  let guardUntil = 0, hadPanel = false;
+  function guardPlayback() { guardUntil = Date.now() + 12000; }
+  function watch() {
+    if (document.hidden) return;
+    if (hadPanel && !panelOpen()) guardPlayback();   // players under the closed panel may have been stopped
+    hadPanel = panelOpen();
+    const guarding = Date.now() < guardUntil;
+    tiles.forEach((t) => {
+      learnVolume(t);
+      const st = playState(t), ok = fits(t);
+      t.el.classList.toggle('toosmall', !ok && st === 'stopped' && !t.el.classList.contains('offline'));
+      if (st === 'playing') {
+        t.want = t.started = true;
+        if (t.s.type === 'tw') settleTwQuality(t);
+      } else if (st === 'stopped' && ok && !covered(t)) {
+        if (guarding) { if (t.want) playTile(t); }
+        else if (t.last === 'playing') t.want = false;
+      }
+      t.last = st;
+    });
+  }
+  setInterval(watch, 1500);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) guardPlayback(); });
+
+  // force = the user asked for it ("全部播放")
   function playTile(t, force = false) {
-    const p = t.player; if (!p) return;
-    const wantSound = state.audio.has(t.key);
-    if (t.s.type !== 'tw') { try { if (!wantSound) p.mute(); p.playVideo(); } catch {} return; }
-    if (t.resuming || t.el.classList.contains('offline')) return;   // nothing to resume on an offline channel
-    let paused; try { paused = p.isPaused(); } catch { paused = true; }
-    if (!paused || (!force && !t.started)) return;
+    const p = t.player;
+    if (t.s.type === 'kick') return;
+    if (force) { t.want = true; if (!p) { mount(t); return; } }
+    if (t.resuming || !fits(t) || t.el.classList.contains('offline') || playState(t) !== 'stopped') return;
+    if (t.s.type !== 'tw') { try { if (!state.audio.has(t.key)) p.mute(); p.playVideo(); } catch {} return; }
     // Browsers always allow muted playback but may block sound. A logged-in Twitch player can come back
     // unmuted on its own, so mute it again (unless this tile should have sound) before asking it to play.
-    try { p.setMuted(!wantSound); } catch {}
     t.resuming = true;
-    try { p.play(); } catch {}
-    // Twitch's play() often does nothing once a live stream got paused, so rebuild the player if it is still paused
-    setTimeout(() => {
+    const attempt = (left) => {
+      const current = tiles.get(t.key) === t && t.player === p;
+      if (!current || !fits(t) || playState(t) !== 'stopped' || (!force && !t.want)) { t.resuming = false; return; }
+      if (left) {
+        try { p.setMuted(!state.audio.has(t.key)); p.play(); } catch {}
+        resetTwQuality(t);            // a resumed player can fall back to auto
+        setTimeout(attempt, 2500, left - 1);
+        return;
+      }
       t.resuming = false;
-      let still; try { still = p.isPaused(); } catch { still = true; }
-      if (!(tiles.has(t.key) && t.player === p && still)) return;
-      // Every rebuild counts as a new viewer joining, which can trigger another pre-roll ad.
-      // Automatic resumes rebuild a tile at most once per 3 minutes; "全部播放" (force) always may.
+      // Last resort: rebuild the player. That counts as a new viewer joining and can trigger another pre-roll ad,
+      // so automatic resumes do it at most once per 3 minutes, and never for a player that hasn't played yet.
       const now = Date.now();
-      if (!force && now - (t.lastAutoRebuild || 0) < 180000) return;
+      if (!force && (!t.started || now - (t.lastAutoRebuild || 0) < 180000)) return;
       if (!force) t.lastAutoRebuild = now;
       mountTwitch(t);
-    }, 3000);
+      guardPlayback();
+    };
+    attempt(force ? 3 : 6);
   }
-  function playAll() { tiles.forEach((t) => playTile(t, true)); }
-
-  // Some players pause after a resize / quality / mute change. For a short while after each of our
-  // layout or audio changes, resume any tile that was playing before the change and got paused.
-  let guardTimer = 0, guardUntil = 0, guardSet = new Set();
-  function guardPlayback() {
-    const playing = [...tiles.values()].filter((t) => t.player && !isPaused(t)).map((t) => t.key);
-    if (Date.now() < guardUntil) playing.forEach((k) => guardSet.add(k)); else guardSet = new Set(playing);
-    guardUntil = Date.now() + 12000;
-    clearInterval(guardTimer);
-    guardTimer = setInterval(() => {
-      if (Date.now() > guardUntil) { clearInterval(guardTimer); return; }
-      guardSet.forEach((k) => { const t = tiles.get(k); if (t && isPaused(t)) playTile(t); });
-    }, 1500);
+  function playAll() {
+    guardPlayback();
+    tiles.forEach((t) => playTile(t, true));
+    const small = [...tiles.values()].filter((t) => !fits(t)).length;
+    if (small) toast(`有 ${small} 台格子太小，Twitch 不給播：可以關聊天室、放大視窗或減少台數`, 5000);
   }
   function onPlaybackBlocked(tile) {
     // the browser refused to play this one with sound: fall back to muted playback
@@ -588,19 +695,18 @@
     try { p.setMuted(true); p.play(); } catch {}
     // still stuck after a few seconds: rebuild it (at most a few times, so a broken channel can't loop forever)
     setTimeout(() => {
-      let still; try { still = p.isPaused(); } catch { still = true; }
       const now = Date.now();
       tile.rebuilds = (tile.rebuilds || []).filter((x) => now - x < 60000);
-      if (tiles.has(tile.key) && tile.player === p && still && tile.rebuilds.length < 3) { tile.rebuilds.push(now); mountTwitch(tile); }
+      if (tiles.get(tile.key) === tile && tile.player === p && fits(tile) && playState(tile) === 'stopped' && tile.rebuilds.length < 3) { tile.rebuilds.push(now); mountTwitch(tile); }
     }, 3000);
-    if (hadSound) toast(`瀏覽器擋住「${tile.label}」的有聲播放，已改成靜音；點一下該影片再開聲音`);
+    if (hadSound) toast(`瀏覽器擋住「${tile.label}」的有聲播放，已改成靜音；點一下該影片再開聲音`, 5000);
   }
 
   // ---------- layout (never move tiles in the DOM: moving an iframe reloads it) ----------
   function capacity() { return state.grid * state.grid; }
   function visibleStreams() {
     let n = Math.min(state.streams.length, capacity());
-    // focus mode has 2k+1 small cells; spare ones are filled with channels beyond the grid
+    // spare cells of the focus layout are filled with channels beyond the grid
     if (state.focus && n > 1) n = Math.min(state.streams.length, 1 + focusRoom(n - 1));
     return state.streams.slice(0, n);
   }
@@ -631,69 +737,76 @@
   // Focus layout: the big tile spans k×k cells of a side×side grid of 16:9 cells; the others fill
   // the band on its right and below it. Up to 9 small: a 1-cell band (k=2 → 5 small, k=4 → 9 small).
   // More than 9: a 2-cell band around a 3×3 big tile (16 small), so small tiles never go below 1/5.
-  let focusGrid = null;   // { cols, rows } while in focus mode, for resizing
   function focusLayout(others) {
     if (others <= 9) { const k = Math.max(2, Math.ceil((others - 1) / 2)); return { k, side: k + 1 }; }
     return { k: 3, side: 5 };
   }
   function focusRoom(others) { const { k, side } = focusLayout(others); return side * side - k * k; }
 
+  const GAP = 3;
+  const FOCUS_HEAD = 20;              // header strip of each tile in focus mode (--head in the CSS)
+  // Largest cells that fit the stage. The big tile's video is exactly 16:9, and so are those in the rows below it;
+  // the ones beside it share its height, which leaves them a little flatter.
+  function cellSize({ k, cols, rows }) {
+    const w = stage.clientWidth - 2 * GAP, h = stage.clientHeight - 2 * GAP, below = rows - k, r = 9 / 16;
+    const cw = Math.max(1, Math.floor(Math.min((w - GAP * (cols - 1)) / cols,
+      (h - FOCUS_HEAD - GAP * (k - 1) * r - below * (FOCUS_HEAD + GAP)) / rows / r)));
+    const big = k * cw + (k - 1) * GAP;
+    return { cw, big, beside: (big * r + FOCUS_HEAD - (k - 1) * GAP) / k, under: cw * r + FOCUS_HEAD };
+  }
+  const bigEnough = (c, plan) => c.cw >= MIN_W && (plan.cols === plan.k || c.beside - FOCUS_HEAD >= MIN_H);
+  // The usual layout, unless its small cells would be so small that Twitch stops them: then the layout with
+  // the biggest big tile among those whose cells are large enough. If none is, keep the usual one.
+  function focusPlan(others) {
+    if (!others || state.hideThumbs) return { k: 1, cols: 1, rows: 1, room: 0 };
+    const { k, side } = focusLayout(others), usual = { k, cols: side, rows: side, room: side * side - k * k };
+    const smallTwitch = [...tiles.values()].some((t) => t.s.type === 'tw' && t.key !== state.focus);
+    if (!smallTwitch || bigEnough(cellSize(usual), usual)) return usual;
+    let best = null;
+    for (let cols = 2; cols <= 8; cols++) for (let rows = 2; rows <= 8; rows++) for (let k = 2; k <= Math.min(cols, rows); k++) {
+      const plan = { k, cols, rows, room: cols * rows - k * k };
+      if (plan.room < others) continue;
+      const c = cellSize(plan);
+      if (!bigEnough(c, plan)) continue;
+      if (!best || c.big > best.big + 1 || (c.big > best.big - 1 && plan.room < best.room)) best = { ...plan, big: c.big };
+    }
+    return best || usual;
+  }
+  function placeFocus() {
+    const others = tiles.size - 1, plan = focusPlan(others), c = cellSize(plan), st = stage.style;
+    const el = tiles.get(state.focus).el;
+    el.style.gridColumn = el.style.gridRow = `1 / span ${plan.k}`;
+    // no more "＋" cells than channels that would actually be shown
+    const most = Math.max(capacity() - 1, focusRoom(capacity() - 1));
+    syncSlots(Math.max(0, Math.min(plan.room, most) - others));
+    st.gridTemplateColumns = `repeat(${plan.cols}, ${c.cw}px)`;
+    st.gridTemplateRows = `repeat(${plan.k}, ${c.beside}px)` + (plan.rows > plan.k ? ` repeat(${plan.rows - plan.k}, ${c.under}px)` : '');
+    st.justifyContent = st.alignContent = 'center';   // leftover space goes around the group, not into the tiles
+  }
+
   function layout() {
     guardPlayback();
     const n = tiles.size, st = stage.style;
     stage.classList.toggle('focus', !!state.focus);
-    $('#backBtn').hidden = !state.focus;
+    stage.classList.toggle('nothumbs', !!state.focus && state.hideThumbs);
+    $('#backBtn').hidden = $('#thumbBtn').hidden = !state.focus;
+    $('#thumbBtn').textContent = state.hideThumbs ? '▦ 顯示小格' : '▭ 隱藏小格';
     document.querySelectorAll('#gridSeg .btn').forEach((b) => b.classList.toggle('on', +b.dataset.grid === state.grid && !state.focus));
-
-    const hide = !!state.focus && state.hideThumbs;
-    const others = n - 1;
-    const fl = state.focus && !hide && others ? focusLayout(others) : { k: 1, side: 1 };
-    const k = state.focus ? fl.k : 0;
     tiles.forEach((t) => {
       const f = t.key === state.focus;
       t.el.classList.toggle('focused', f);
-      t.el.style.gridColumn = f ? `1 / span ${k}` : '';
-      t.el.style.gridRow = f ? `1 / span ${k}` : '';
-      const wantHigh = f;
-      if (t.wantHigh !== wantHigh) { t.wantHigh = wantHigh; if (t.s.type === 'tw') scheduleTwQuality(t); }
+      t.el.style.gridColumn = t.el.style.gridRow = '';
+      if (t.wantHigh !== f) { t.wantHigh = f; resetTwQuality(t); }
     });
-
-    stage.classList.toggle('nothumbs', hide);
-    $('#thumbBtn').hidden = !state.focus;
-    $('#thumbBtn').textContent = state.hideThumbs ? '▦ 顯示小格' : '▭ 隱藏小格';
-    if (!n) {
-      focusGrid = null; syncSlots(0);
-      st.gridTemplateColumns = '1fr'; st.gridTemplateRows = '1fr'; st.justifyContent = st.alignContent = '';
-      return;
-    }
-    if (state.focus) {
-      const side = fl.side;
-      focusGrid = { cols: side, rows: side };
-      syncSlots(side === 1 ? 0 : side * side - k * k - others);
-      sizeFocusGrid();
-    } else {
-      focusGrid = null;
-      syncSlots(Math.ceil(n / state.grid) * state.grid - n);
-      const cols = state.grid, rows = Math.max(1, Math.ceil(n / cols));
-      st.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
-      st.gridTemplateRows = `repeat(${rows}, minmax(0, 1fr))`;
-      st.justifyContent = st.alignContent = '';
-    }
+    if (state.focus) { placeFocus(); return; }
+    const cols = n ? state.grid : 1, rows = Math.max(1, Math.ceil(n / cols));
+    syncSlots(n ? cols * rows - n : 0);
+    st.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
+    st.gridTemplateRows = `repeat(${rows}, minmax(0, 1fr))`;
+    st.justifyContent = st.alignContent = '';
   }
-
-  // largest 16:9 cells that fit the stage; the whole grid is centered, so no tile gets black bars
-  const GAP = 3;
-  function sizeFocusGrid() {
-    if (!focusGrid) return;
-    const { cols, rows } = focusGrid, st = stage.style;
-    const w = stage.clientWidth - 2 * GAP, h = stage.clientHeight - 2 * GAP;
-    const cw = Math.floor(Math.min((w - GAP * (cols - 1)) / cols, ((h - GAP * (rows - 1)) / rows) * 16 / 9));
-    const ch = Math.floor(cw * 9 / 16);
-    st.gridTemplateColumns = `repeat(${cols}, ${Math.max(cw, 1)}px)`;
-    st.gridTemplateRows = `repeat(${rows}, ${Math.max(ch, 1)}px)`;
-    st.justifyContent = st.alignContent = 'center';
-  }
-  new ResizeObserver(() => sizeFocusGrid()).observe(stage);
+  // window resized, chat opened or closed
+  new ResizeObserver(() => { guardPlayback(); if (state.focus && tiles.has(state.focus)) placeFocus(); }).observe(stage);
 
   // ---------- empty cells → add a channel ----------
   // Grid mode: only the gaps in the last row, so the tile size never changes. Focus mode: unused cells.
@@ -707,7 +820,7 @@
         <span class="kchip"></span>
         <div class="plus"><b>＋</b><span>新增頻道</span></div>
         <form class="swap" hidden>
-          <input placeholder="貼上 Twitch / YouTube 網址，Enter 新增（可一次貼多個）" spellcheck="false">
+          <input placeholder="貼上 Twitch / YouTube / Kick 網址，Enter 新增（可一次貼多個）" spellcheck="false">
           <button class="btn on">新增</button>
           <button type="button" class="btn s-cancel">取消</button>
           <div class="swap-err"></div>
@@ -797,6 +910,8 @@
     let src = null, msg = '沒有可顯示的聊天室';
     if (t && t.s.type === 'tw') {
       src = `https://www.twitch.tv/embed/${t.s.id}/chat?parent=${encodeURIComponent(HOST)}&darkpopout`;
+    } else if (t && t.s.type === 'kick') {
+      src = `https://kick.com/popout/${t.s.id}/chat`;
     } else if (t) {
       if (t.liveVideoId) src = `https://www.youtube.com/live_chat?v=${t.liveVideoId}&embed_domain=${encodeURIComponent(HOST)}&dark_theme=1`;
       else msg = '還不知道這個頻道目前直播的影片 ID（等播放器載入完成，或改貼直播影片網址）';
@@ -820,11 +935,80 @@
   }
 
   // ---------- list editing / persistence ----------
+  const listKey = (list) => list.map(keyOf).join(',');
+  const cleanList = (list) => (Array.isArray(list) ? list : []).filter((s) => s && ['tw', 'yt', 'ytc', 'kick'].includes(s.type) && s.id);
+  const savedList = () => cleanList(store.get('list', []));
   function saveList() {
+    if (state.shared) { backupList(savedList()); state.shared = false; }   // editing a shared list: keep the old one
     store.set('list', state.streams);
-    const h = state.streams.map(keyOf).join(',');
+    const h = listKey(state.streams);
     history.replaceState(null, '', h ? '#' + h : location.pathname + location.search);
+    renderPresets();
   }
+  // A list from the address bar is only shown; it replaces the saved list once the user edits it.
+  function readHash() {
+    let h = location.hash.slice(1);
+    try { h = decodeURIComponent(h); } catch {}      // a damaged link must not stop the page
+    return parseList(h).out;
+  }
+  function showLinkedList(list) {
+    const mine = savedList();
+    state.streams = list;
+    state.shared = mine.length > 0 && listKey(mine) !== listKey(list);
+    if (state.shared) { renderPresets(); toast('這是網址帶來的清單，你自己的清單還在「☰ 我的清單」裡', 5000); }
+    else saveList();
+  }
+
+  // ---------- saved lists ----------
+  const presets = () => { const a = store.get('presets', []); return (Array.isArray(a) ? a : []).filter((p) => p && p.name && cleanList(p.streams).length); };
+  function setPresets(list) { store.set('presets', list); renderPresets(); }
+  // keep a list that is about to be replaced, unless it is already saved; only the last 5 backups stay
+  function backupList(list) {
+    const all = presets();
+    if (!list.length || all.some((p) => listKey(p.streams) === listKey(list))) return;
+    const d = new Date(), two = (n) => String(n).padStart(2, '0');
+    const name = `自動備份 ${two(d.getMonth() + 1)}/${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`;
+    const old = all.filter((p) => p.auto).slice(4);
+    setPresets([...all.filter((p) => !p.auto), { name, streams: list, grid: state.grid, auto: true }, ...all.filter((p) => p.auto && !old.includes(p))]);
+  }
+  function savePreset(name) {
+    const p = { name, streams: state.streams, grid: state.grid }, all = presets(), i = all.findIndex((x) => x.name === name);
+    if (i >= 0) all[i] = p; else all.unshift(p);
+    setPresets(all);
+    toast(i >= 0 ? `已更新「${name}」` : `已儲存「${name}」`);
+  }
+  function loadPreset(p) {
+    if (!state.shared) backupList(state.streams);
+    if ([2, 3, 4].includes(p.grid)) { state.grid = p.grid; store.set('grid', p.grid); }
+    state.focus = null;
+    $('#presets').hidden = true;
+    setStreams(cleanList(p.streams));
+  }
+  function renderPresets() {
+    $('#sharedRow').hidden = !state.shared;
+    const box = $('#presetList'), now = listKey(state.streams); box.innerHTML = '';
+    presets().forEach((p) => {
+      const row = document.createElement('div'); row.className = 'preset';
+      const load = document.createElement('button'), del = document.createElement('button');
+      const name = document.createElement('span'), info = document.createElement('span');
+      load.className = 'btn load' + (listKey(p.streams) === now ? ' on' : ''); del.className = 'btn';
+      name.textContent = p.name; info.textContent = `${p.streams.length} 台・${p.grid}×${p.grid}`;
+      load.append(name, info); load.title = p.streams.map((s) => s.id).join('、');
+      load.onclick = () => loadPreset(p);
+      del.textContent = '✕'; del.title = '刪除這組';
+      del.onclick = () => { if (confirm(`刪除「${p.name}」？`)) setPresets(presets().filter((x) => x.name !== p.name || listKey(x.streams) !== listKey(p.streams))); };
+      row.append(load, del); box.appendChild(row);
+    });
+  }
+  function togglePresets() {
+    const box = $('#presets');
+    box.hidden = !box.hidden;
+    if (box.hidden) return;
+    $('#editor').hidden = true;
+    box.style.left = Math.max(10, Math.min($('#presetBtn').getBoundingClientRect().left, innerWidth - 350)) + 'px';
+    renderPresets();
+  }
+
   function setStreams(list) {
     state.streams = list;
     saveList();
@@ -866,6 +1050,7 @@
     if (!drag.active) {
       if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 6) return;   // still a click
       drag.active = true;
+      guardPlayback();                // the dragged chip passes over players
       document.body.classList.add('dragging');
       const g = document.createElement('span');
       g.className = 'kchip drag-ghost';
@@ -884,6 +1069,7 @@
     const d = drag; drag = null;
     document.body.classList.remove('drag-armed');
     if (!d.active) return;          // plain click: the click handler takes over
+    guardPlayback();
     lastDragEnd = Date.now();
     document.body.classList.remove('dragging');
     d.ghost.remove();
@@ -912,7 +1098,7 @@
     const { out, errs } = parseList(form.querySelector('input').value);
     if (!out.length) { err.textContent = errs[0] || '請貼上網址或頻道名'; return; }
     const s = out[0], oldKey = tile.key, newKey = keyOf(s);
-    if (newKey === oldKey) { form.hidden = true; return; }
+    if (newKey === oldKey) { form.hidden = true; guardPlayback(); return; }
     if (state.streams.some((x) => keyOf(x) === newKey)) { err.textContent = '這個頻道已經在清單裡了'; return; }
     const wasFocus = state.focus === oldKey, hadSound = state.audio.has(oldKey), wasChat = state.chatKey === oldKey;
     state.streams = state.streams.map((x) => (keyOf(x) === oldKey ? s : x));
@@ -926,6 +1112,7 @@
   function openEditor() {
     $('#listInput').value = state.streams.map(toLine).join('\n');
     $('#parseErr').textContent = '';
+    $('#presets').hidden = true;
     $('#editor').hidden = false;
     renderGutter();
     $('#listInput').focus();
@@ -963,9 +1150,9 @@
     if (!errs.length) $('#editor').hidden = true;
   }
 
-  function toast(msg) {
+  function toast(msg, ms = 1600) {
     const t = $('#toast'); t.textContent = msg; t.classList.add('show');
-    clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), 1600);
+    clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), ms);
   }
 
   // ---------- wire up ----------
@@ -978,6 +1165,24 @@
   document.querySelectorAll('#gridSeg .btn').forEach((b) => (b.onclick = () => setGrid(+b.dataset.grid)));
   $('#backBtn').onclick = () => setFocus(null);
   $('#thumbBtn').onclick = () => { state.hideThumbs = !state.hideThumbs; store.set('hideThumbs', state.hideThumbs); layout(); };
+  $('#presetBtn').onclick = togglePresets;
+  $('#presetForm').onsubmit = (e) => {
+    e.preventDefault();
+    const name = $('#presetName').value.trim();
+    if (!name || !state.streams.length) { toast(name ? '清單是空的，沒東西可存' : '請先取個名字'); return; }
+    savePreset(name); $('#presetName').value = '';
+  };
+  $('#mineBtn').onclick = () => { state.shared = false; state.focus = null; $('#presets').hidden = true; setStreams(savedList()); };
+  const master = $('#master input');
+  const showMaster = () => { master.value = state.master; $('#master output').textContent = state.master + '%'; };
+  master.oninput = () => {
+    tiles.forEach(learnVolume);
+    state.master = +master.value; store.set('master', state.master); showMaster();
+    tiles.forEach((t) => { if (state.audio.has(t.key) && t.player) applyVolume(t); });
+  };
+  master.onchange = () => master.blur();             // give the number keys back to the channels
+  if (!(state.master >= 0 && state.master <= 200)) state.master = 100;
+  showMaster();
   $('#muteAllBtn').onclick = () => soloAudio(null);
   $('#playAllBtn').onclick = playAll;
   $('#chatBtn').onclick = () => { state.chatOpen = !state.chatOpen; syncChatPanel(); };
@@ -988,6 +1193,7 @@
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
       if (!$('#editor').hidden) $('#editor').hidden = true;
+      else if (!$('#presets').hidden) $('#presets').hidden = true;
       else if (state.focus) setFocus(null);
       return;
     }
@@ -1001,16 +1207,15 @@
   });
   $('#muteAllBtn').innerHTML = ICON_OFF + ' 全部靜音';
   window.addEventListener('hashchange', () => {
-    const { out } = parseList(decodeURIComponent(location.hash.slice(1)));
-    if (out.map(keyOf).join(',') !== state.streams.map(keyOf).join(',')) setStreams(out);
+    const list = readHash();
+    if (list.length && listKey(list) !== listKey(state.streams)) { showLinkedList(list); render(); }
   });
 
   // initial load: URL hash wins, then saved list
-  const fromHash = location.hash.length > 1 ? parseList(decodeURIComponent(location.hash.slice(1))).out : null;
-  const saved = (store.get('list', []) || []).filter((s) => s && ['tw', 'yt', 'ytc'].includes(s.type) && s.id);
-  state.streams = fromHash && fromHash.length ? fromHash : saved;
   if (![2, 3, 4].includes(state.grid)) state.grid = 3;
-  saveList();
+  const linked = readHash();
+  if (linked.length) showLinkedList(linked);
+  else { state.streams = savedList(); saveList(); }
   syncChatPanel();
   render();
   if (!state.streams.length) openEditor();
