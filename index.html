@@ -104,7 +104,7 @@
   .tile .player { position: absolute; top: var(--head); left: 0; width: 100% !important; height: calc(100% - var(--head)) !important; border: 0; }
   .tile .player iframe { position: absolute; inset: 0; width: 100% !important; height: 100% !important; border: 0; }
   #stage { --head: 26px; }
-  #stage.focus { --head: 20px; }     /* = FOCUS_HEAD in the script */
+  #stage.focus { --head: 20px; }     /* = focusHead() in the script */
   .tile.audio { outline: 2px solid var(--accent); outline-offset: -2px; }
 
   /* header strip of each tile */
@@ -144,6 +144,12 @@
   #stage.focus .tile:not(.focused) .catcher { display: block; }
   #stage.focus .tile:not(.focused) .bar { font-size: 12px; }
   #stage.focus .tile:not(.focused) .bar button:not(.b-mute):not(.b-del):not(.b-swap):not(.b-reload) { display: none; }
+
+  /* full screen: nothing but the videos */
+  body.full #toolbar, body.full #chat, body.full .tile > .bar, body.full .tile > .kchip { display: none; }
+  body.full #stage { --head: 0px; }
+  body.full .slot { visibility: hidden; }
+  body.full .tile { outline: 0; box-shadow: none; }
 
   /* replace-channel UI */
   .offline-cta { display: none; position: absolute; left: 50%; bottom: 14%; transform: translateX(-50%); z-index: 4;
@@ -209,6 +215,7 @@
   <button class="btn" id="playAllBtn" title="讓所有停住的台重新播放">▶ 全部播放</button>
   <button class="btn" id="muteAllBtn" title="全部靜音"></button>
   <label id="master" title="總音量：等比例調整所有開著聲音的台（Kick 除外）">音量<input type="range" min="0" max="200" step="5"><output></output></label>
+  <button class="btn" id="fullBtn" title="全螢幕，只留影片。點小格或按編號換台，Esc 離開">⛶ 全螢幕</button>
   <button class="btn" id="shareBtn" title="複製目前清單的網址">🔗 分享連結</button>
   <button class="btn" id="chatBtn">💬 聊天室</button>
 </div>
@@ -736,25 +743,26 @@
 
   // Focus layout: the big tile spans k×k cells of a side×side grid of 16:9 cells; the others fill
   // the band on its right and below it. Up to 9 small: a 1-cell band (k=2 → 5 small, k=4 → 9 small).
-  // More than 9: a 2-cell band around a 3×3 big tile (16 small), so small tiles never go below 1/5.
+  // 10–12: a 2-cell band around a 2×2 big tile (4×4 cells). More: the same band around a 3×3 one (16 small).
   function focusLayout(others) {
     if (others <= 9) { const k = Math.max(2, Math.ceil((others - 1) / 2)); return { k, side: k + 1 }; }
-    return { k: 3, side: 5 };
+    return others <= 12 ? { k: 2, side: 4 } : { k: 3, side: 5 };
   }
   function focusRoom(others) { const { k, side } = focusLayout(others); return side * side - k * k; }
 
   const GAP = 3;
-  const FOCUS_HEAD = 20;              // header strip of each tile in focus mode (--head in the CSS)
+  const isFull = () => document.body.classList.contains('full');
+  const focusHead = () => isFull() ? 0 : 20;   // header strip of each tile in focus mode (--head in the CSS)
   // Largest cells that fit the stage. The big tile's video is exactly 16:9, and so are those in the rows below it;
   // the ones beside it share its height, which leaves them a little flatter.
   function cellSize({ k, cols, rows }) {
-    const w = stage.clientWidth - 2 * GAP, h = stage.clientHeight - 2 * GAP, below = rows - k, r = 9 / 16;
+    const w = stage.clientWidth - 2 * GAP, h = stage.clientHeight - 2 * GAP, below = rows - k, r = 9 / 16, head = focusHead();
     const cw = Math.max(1, Math.floor(Math.min((w - GAP * (cols - 1)) / cols,
-      (h - FOCUS_HEAD - GAP * (k - 1) * r - below * (FOCUS_HEAD + GAP)) / rows / r)));
+      (h - head - GAP * (k - 1) * r - below * (head + GAP)) / rows / r)));
     const big = k * cw + (k - 1) * GAP;
-    return { cw, big, beside: (big * r + FOCUS_HEAD - (k - 1) * GAP) / k, under: cw * r + FOCUS_HEAD };
+    return { cw, big, beside: (big * r + head - (k - 1) * GAP) / k, under: cw * r + head };
   }
-  const bigEnough = (c, plan) => c.cw >= MIN_W && (plan.cols === plan.k || c.beside - FOCUS_HEAD >= MIN_H);
+  const bigEnough = (c, plan) => c.cw >= MIN_W && (plan.cols === plan.k || c.beside - focusHead() >= MIN_H);
   // The usual layout, unless its small cells would be so small that Twitch stops them: then the layout with
   // the biggest big tile among those whose cells are large enough. If none is, keep the usual one.
   function focusPlan(others) {
@@ -1185,6 +1193,18 @@
   showMaster();
   $('#muteAllBtn').onclick = () => soloAudio(null);
   $('#playAllBtn').onclick = playAll;
+  const root = document.documentElement;
+  $('#fullBtn').hidden = !root.requestFullscreen;
+  $('#fullBtn').onclick = () => {
+    $('#editor').hidden = $('#presets').hidden = true;
+    root.requestFullscreen().catch(() => toast('瀏覽器不允許全螢幕'));
+  };
+  document.addEventListener('fullscreenchange', () => {
+    const el = document.fullscreenElement;
+    // a player's own full screen opened from ours keeps ours
+    document.body.classList.toggle('full', el === root || (!!el && isFull()));
+    layout();
+  });
   $('#chatBtn').onclick = () => { state.chatOpen = !state.chatOpen; syncChatPanel(); };
   $('#shareBtn').onclick = async () => {
     try { await navigator.clipboard.writeText(location.href); toast('已複製網址'); }
@@ -1192,6 +1212,7 @@
   };
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
+      if (document.fullscreenElement) return;       // this Esc only leaves full screen
       if (!$('#editor').hidden) $('#editor').hidden = true;
       else if (!$('#presets').hidden) $('#presets').hidden = true;
       else if (state.focus) setFocus(null);
