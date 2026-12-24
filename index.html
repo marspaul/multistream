@@ -85,7 +85,7 @@
   #master { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); }
   #master input { width: 90px; accent-color: var(--accent); }
   #master output { width: 36px; }
-  @media (max-width: 1700px) {      /* make room so every button stays visible */
+  @media (max-width: 1900px) {      /* make room so every button stays visible */
     #toolbar { gap: 4px; scrollbar-width: thin; }
     #toolbar .btn { padding: 4px 7px; }
     #toolbar .brand, #master output { display: none; }
@@ -104,7 +104,7 @@
   .tile .player { position: absolute; top: var(--head); left: 0; width: 100% !important; height: calc(100% - var(--head)) !important; border: 0; }
   .tile .player iframe { position: absolute; inset: 0; width: 100% !important; height: 100% !important; border: 0; }
   #stage { --head: 26px; }
-  #stage.focus { --head: 20px; }     /* = focusHead() in the script */
+  #stage.focus, #stage.g5 { --head: 20px; }     /* = focusHead() in the script */
   .tile.audio { outline: 2px solid var(--accent); outline-offset: -2px; }
 
   /* header strip of each tile */
@@ -133,8 +133,9 @@
   #keys .kchip.drop-target { outline: 2px dashed #fff; outline-offset: 1px; }
   .drag-ghost { position: fixed; z-index: 100; pointer-events: none; transform: translate(-50%, -50%) scale(1.3);
     box-shadow: 0 4px 14px rgba(0,0,0,.7); }
-  #keys { display: inline-flex; gap: 3px; margin-left: 4px; }
-  #keys .kchip { border: 0; cursor: grab; opacity: .85; touch-action: none; }
+  /* with many channels the key row shrinks and scrolls, so the other buttons stay visible */
+  #toolbar > #keys { display: inline-flex; gap: 3px; padding: 3px 4px; flex: 0 1 auto; min-width: 120px; overflow-x: auto; scrollbar-width: none; }
+  #keys .kchip { flex: none; border: 0; cursor: grab; opacity: .85; touch-action: none; }
   #keys .kchip:hover { opacity: 1; }
   #keys .kchip.on { outline: 2px solid #fff; outline-offset: 1px; opacity: 1; }
   .tile.focused { box-shadow: inset 0 0 0 2px var(--kc); }
@@ -206,6 +207,7 @@
     <button class="btn" data-grid="2">2×2</button>
     <button class="btn" data-grid="3">3×3</button>
     <button class="btn" data-grid="4">4×4</button>
+    <button class="btn" data-grid="5" title="Twitch 每格至少要 300×150：視窗大約要 1520×910 以上，或按「全螢幕」">5×5</button>
   </span>
   <span id="keys" title="按鍵盤 1–9、a–z 直接放大；0 或 Esc 回宮格"></span>
   <button class="btn" id="backBtn" hidden>↩ 回到宮格<small> (0 / Esc)</small></button>
@@ -741,41 +743,48 @@
     emptyEl.style.display = vis.length ? 'none' : '';
   }
 
-  // Focus layout: the big tile spans k×k cells of a side×side grid of 16:9 cells; the others fill
-  // the band on its right and below it. Up to 9 small: a 1-cell band (k=2 → 5 small, k=4 → 9 small).
-  // 10–12: a 2-cell band around a 2×2 big tile (4×4 cells). More: the same band around a 3×3 one (16 small).
+  // Focus layout: the big tile spans k×k cells in the top-left corner; the others fill the cells on its right and
+  // below it. Up to 9 small: a 1-cell band (k=2 → 5 small, k=4 → 9 small). 10–12: a 2×2 big tile in 4×4 cells.
+  // More: a 3×3 big tile in 5×5 cells (16 small), or in the 5×5 grid a 2×2 one (21 small; a 6th column for 22–24).
   function focusLayout(others) {
-    if (others <= 9) { const k = Math.max(2, Math.ceil((others - 1) / 2)); return { k, side: k + 1 }; }
-    return others <= 12 ? { k: 2, side: 4 } : { k: 3, side: 5 };
+    if (others <= 9) { const k = Math.max(2, Math.ceil((others - 1) / 2)); return { k, cols: k + 1, rows: k + 1 }; }
+    if (others <= 12) return { k: 2, cols: 4, rows: 4 };
+    if (state.grid < 5) return { k: 3, cols: 5, rows: 5 };
+    return { k: 2, cols: others <= 21 ? 5 : 6, rows: 5 };
   }
-  function focusRoom(others) { const { k, side } = focusLayout(others); return side * side - k * k; }
+  function focusRoom(others) { const { k, cols, rows } = focusLayout(others); return cols * rows - k * k; }
 
   const GAP = 3;
   const isFull = () => document.body.classList.contains('full');
   const focusHead = () => isFull() ? 0 : 20;   // header strip of each tile in focus mode (--head in the CSS)
   // Largest cells that fit the stage. The big tile's video is exactly 16:9, and so are those in the rows below it;
   // the ones beside it share its height, which leaves them a little flatter.
+  // When a low window makes that too small for Twitch, rows share the height evenly and cells get wider than 16:9.
   function cellSize({ k, cols, rows }) {
     const w = stage.clientWidth - 2 * GAP, h = stage.clientHeight - 2 * GAP, below = rows - k, r = 9 / 16, head = focusHead();
-    const cw = Math.max(1, Math.floor(Math.min((w - GAP * (cols - 1)) / cols,
-      (h - head - GAP * (k - 1) * r - below * (head + GAP)) / rows / r)));
+    const wide = Math.floor((w - GAP * (cols - 1)) / cols);
+    const cw = Math.max(1, Math.min(wide, Math.floor((h - head - GAP * (k - 1) * r - below * (head + GAP)) / rows / r)));
     const big = k * cw + (k - 1) * GAP;
-    return { cw, big, beside: (big * r + head - (k - 1) * GAP) / k, under: cw * r + head };
+    const size = { cw, big, beside: (big * r + head - (k - 1) * GAP) / k, under: cw * r + head };
+    if (bigEnough(size)) return size;
+    const row = Math.floor((h - GAP * (rows - 1)) / rows), bigW = (k * row + (k - 1) * GAP - head) / r;
+    const even = { cw: Math.min(wide, Math.max(MIN_W, Math.ceil((bigW - (k - 1) * GAP) / k))), big: bigW, beside: row, under: row };
+    return bigEnough(even) ? even : size;
   }
-  const bigEnough = (c, plan) => c.cw >= MIN_W && (plan.cols === plan.k || c.beside - focusHead() >= MIN_H);
+  const bigEnough = (c) => c.cw >= MIN_W && Math.min(c.beside, c.under) - focusHead() >= MIN_H;
   // The usual layout, unless its small cells would be so small that Twitch stops them: then the layout with
   // the biggest big tile among those whose cells are large enough. If none is, keep the usual one.
   function focusPlan(others) {
     if (!others || state.hideThumbs) return { k: 1, cols: 1, rows: 1, room: 0 };
-    const { k, side } = focusLayout(others), usual = { k, cols: side, rows: side, room: side * side - k * k };
+    const usual = { ...focusLayout(others), room: focusRoom(others) };
     const smallTwitch = [...tiles.values()].some((t) => t.s.type === 'tw' && t.key !== state.focus);
-    if (!smallTwitch || bigEnough(cellSize(usual), usual)) return usual;
+    if (!smallTwitch || bigEnough(cellSize(usual))) return usual;
     let best = null;
     for (let cols = 2; cols <= 8; cols++) for (let rows = 2; rows <= 8; rows++) for (let k = 2; k <= Math.min(cols, rows); k++) {
       const plan = { k, cols, rows, room: cols * rows - k * k };
       if (plan.room < others) continue;
       const c = cellSize(plan);
-      if (!bigEnough(c, plan)) continue;
+      if (!bigEnough(c)) continue;
       if (!best || c.big > best.big + 1 || (c.big > best.big - 1 && plan.room < best.room)) best = { ...plan, big: c.big };
     }
     return best || usual;
@@ -796,6 +805,7 @@
     guardPlayback();
     const n = tiles.size, st = stage.style;
     stage.classList.toggle('focus', !!state.focus);
+    stage.classList.toggle('g5', state.grid === 5);
     stage.classList.toggle('nothumbs', !!state.focus && state.hideThumbs);
     $('#backBtn').hidden = $('#thumbBtn').hidden = !state.focus;
     $('#thumbBtn').textContent = state.hideThumbs ? '▦ 顯示小格' : '▭ 隱藏小格';
@@ -987,7 +997,7 @@
   }
   function loadPreset(p) {
     if (!state.shared) backupList(state.streams);
-    if ([2, 3, 4].includes(p.grid)) { state.grid = p.grid; store.set('grid', p.grid); }
+    if ([2, 3, 4, 5].includes(p.grid)) { state.grid = p.grid; store.set('grid', p.grid); }
     state.focus = null;
     $('#presets').hidden = true;
     setStreams(cleanList(p.streams));
@@ -1233,7 +1243,7 @@
   });
 
   // initial load: URL hash wins, then saved list
-  if (![2, 3, 4].includes(state.grid)) state.grid = 3;
+  if (![2, 3, 4, 5].includes(state.grid)) state.grid = 3;
   const linked = readHash();
   if (linked.length) showLinkedList(linked);
   else { state.streams = savedList(); saveList(); }
