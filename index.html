@@ -149,7 +149,7 @@
   #stage.focus .tile:not(.focused) .bar button:not(.b-mute):not(.b-del):not(.b-swap):not(.b-reload) { display: none; }
 
   /* full screen: nothing but the videos */
-  body.full #toolbar, body.full #chat, body.full .tile > .bar, body.full .tile > .kchip { display: none; }
+  body.full #toolbar, body.full #side, body.full .tile > .bar, body.full .tile > .kchip { display: none; }
   body.full #stage { --head: 0px; }
   body.full .slot { visibility: hidden; }
   body.full .tile { outline: 0; box-shadow: none; }
@@ -181,9 +181,24 @@
   .slot .swap { top: 50%; transform: translateY(-50%); }
   #stage.focus .tile.focused .bar .name { cursor: zoom-out; }
 
+  /* ---------- side column: volume panel on top, chat below. Beside the videos, because a panel over them stops Twitch ---------- */
+  #side { width: var(--chat-w); flex: none; display: flex; flex-direction: column; background: var(--panel); border-left: 1px solid var(--line); }
+  #chat { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  #side[hidden], #chat[hidden], #mixer[hidden] { display: none; }
+  #mixer { flex: 0 1 auto; min-height: 0; overflow: auto; padding: 6px 8px; }
+  #mixer:has(+ #chat:not([hidden])) { max-height: 45%; border-bottom: 1px solid var(--line); }
+  .mix-head { display: flex; align-items: center; justify-content: space-between; color: var(--muted); }
+  .mix { display: flex; align-items: center; gap: 6px; height: 28px; }
+  .mix .kchip { flex: none; }
+  .mix .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mix button { flex: none; width: 28px; height: 22px; padding: 0; border: 0; border-radius: 4px; background: rgba(255,255,255,.08); line-height: 1; }
+  .mix button:hover { background: rgba(255,255,255,.22); }
+  .mix input { flex: none; width: 100px; margin: 0; accent-color: var(--accent); }
+  .mix output { flex: none; width: 36px; text-align: right; }
+  .mix:not(.on) input, .mix:not(.on) output { opacity: .45; }
+  .mix .only { flex: none; width: 142px; color: var(--muted); font-size: 12px; }
+
   /* ---------- chat ---------- */
-  #chat { width: var(--chat-w); flex: none; display: flex; flex-direction: column; background: var(--panel); border-left: 1px solid var(--line); }
-  #chat[hidden] { display: none; }
   #chatTabs { display: flex; flex-wrap: wrap; gap: 3px; padding: 6px; border-bottom: 1px solid var(--line); max-height: 40%; overflow: auto; }
   #chatTabs button { background: var(--panel-2); border: 1px solid var(--line); border-radius: 4px; padding: 2px 8px;
     max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -218,7 +233,7 @@
   <span class="spacer"></span>
   <button class="btn" id="playAllBtn" title="讓所有停住的台重新播放">▶ 全部播放</button>
   <button class="btn" id="muteAllBtn" title="全部靜音"></button>
-  <label id="master" title="總音量：等比例調整所有開著聲音的台（Kick 除外）">音量<input type="range" min="0" max="200" step="5"><output></output></label>
+  <span id="master"><button class="btn" id="mixBtn" title="打開 / 關閉音量面板：分別調每一台">音量</button><input type="range" min="0" max="200" step="5" aria-label="總音量" title="總音量：等比例調整所有開著聲音的台（Kick 除外）"><output></output></span>
   <button class="btn" id="fullBtn" title="全螢幕，只留影片。點小格或按編號換台，Esc 離開">⛶ 全螢幕</button>
   <button class="btn" id="shareBtn" title="複製目前清單的網址">🔗 分享連結</button>
   <button class="btn" id="chatBtn">💬 聊天室</button>
@@ -250,9 +265,15 @@
 
 <div id="main">
   <div id="stage"><div id="empty">還沒有直播。按左上角「＋ 編輯清單」貼上 Twitch / YouTube / Kick 網址。</div></div>
-  <aside id="chat">
-    <div id="chatTabs"></div>
-    <div id="chatBody"><div id="chatMsg">沒有可顯示的聊天室</div></div>
+  <aside id="side">
+    <div id="mixer">
+      <div class="mix-head"><span>各台音量（拖動就會開聲音）</span><button class="btn" id="mixClose" title="關閉音量面板">✕</button></div>
+      <div id="mixList"></div>
+    </div>
+    <div id="chat">
+      <div id="chatTabs"></div>
+      <div id="chatBody"><div id="chatMsg">沒有可顯示的聊天室</div></div>
+    </div>
   </aside>
 </div>
 <div id="toast"></div>

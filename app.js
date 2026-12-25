@@ -17,6 +17,7 @@
     focus: null,                     // key of focused tile
     audio: new Set(),                // keys of tiles with sound on (several allowed)
     chatOpen: store.get('chatOpen', true),
+    mixerOpen: store.get('mixerOpen', false),    // volume panel above the chat
     hideThumbs: store.get('hideThumbs', false),  // in focus mode: hide the thumbnail row
     chatKey: store.get('chatKey', null),
     master: store.get('master', 100),             // overall volume in %, scales every channel's own volume
@@ -215,6 +216,7 @@
 
   function mount(tile) {
     tile.want = true;                 // should be playing (false once the user pauses it)
+    tile.ytFailed = false;
     setOffline(tile, '');
     if (tile.s.type === 'tw') mountTwitch(tile);
     else if (tile.s.type === 'kick') mountKick(tile);
@@ -254,6 +256,7 @@
     const base = s.type === 'yt' ? `https://www.youtube.com/embed/${s.id}` : `https://www.youtube.com/embed/live_stream`;
     const q = new URLSearchParams({ autoplay: '1', mute: '1', playsinline: '1', enablejsapi: '1', rel: '0', origin: location.origin });
     if (s.type === 'ytc') q.set('channel', s.id);
+    if (tile.resumeAt) { q.set('start', tile.resumeAt); tile.resumeAt = 0; }
     f.src = `${base}?${q}`;
     f.allow = 'autoplay; encrypted-media; picture-in-picture; fullscreen';
     f.allowFullscreen = true;
@@ -267,9 +270,23 @@
           if (e.data === YT.PlayerState.ENDED) setOffline(tile, '已結束');
           else if (e.data === YT.PlayerState.PLAYING) setOffline(tile, '');
         },
-        onError: (e) => setOffline(tile, [101, 150, 153].includes(e.data) ? '這部影片不能嵌入播放' : '無法播放'),
+        onError: (e) => onYtError(tile, f, e.data),
       } });
     }).catch(() => {});               // the plain iframe still plays, only our controls are missing
+  }
+
+  // Error 5 = the player itself broke down, sometimes in the middle of a video: reload it once by ourselves and
+  // carry on from the same spot. If that doesn't last 3 minutes, leave it to the user. Other errors are final.
+  function onYtError(tile, frame, code) {
+    if (!frame.isConnected) return;
+    if (code !== 5) { setOffline(tile, [101, 150, 153].includes(code) ? '這部影片不能嵌入播放' : '無法播放'); return; }
+    // the next (re)load starts here; live streams just rejoin the live edge
+    try { if (!tile.player.getVideoData().isLive) tile.resumeAt = Math.floor(tile.player.getCurrentTime()) || 0; } catch {}
+    const now = Date.now();
+    if (now - (tile.lastYtRetry || 0) < 180000) { tile.ytFailed = true; setOffline(tile, '播放出錯，按 ↻ 重試'); return; }
+    tile.lastYtRetry = now;
+    setOffline(tile, '播放出錯，自動重新載入中…');
+    setTimeout(() => { if (frame.isConnected) mount(tile); }, 2000);
   }
 
   // manual "reload just this tile" (e.g. stuck on an ad screen); may show a pre-roll ad again
@@ -320,9 +337,9 @@
 
   // ---------- volume (each channel remembers its own; the toolbar slider scales all of them) ----------
   const volumes = store.get('volumes', {}) || {};
+  const baseVolume = (key) => (Number.isFinite(volumes[key]) ? volumes[key] : DEFAULT_VOLUME);
   function applyVolume(t) {
-    const base = Number.isFinite(volumes[t.key]) ? volumes[t.key] : DEFAULT_VOLUME;
-    const v = Math.min(100, Math.round(base * state.master / 100));
+    const v = Math.min(100, Math.round(baseVolume(t.key) * state.master / 100));
     try { t.player.setVolume(t.s.type === 'tw' ? v / 100 : v); t.volApplied = v; t.volAt = Date.now(); } catch {}
   }
   // the user moved the volume slider inside a player: remember it for that channel
@@ -334,6 +351,7 @@
     t.volApplied = v;
     volumes[t.key] = Math.min(100, Math.round(v * 100 / state.master));
     store.set('volumes', volumes);
+    updateMix(t);
   }
 
   // ---------- audio ----------
@@ -341,6 +359,7 @@
     const on = state.audio.has(tile.key), p = tile.player;
     tile.el.classList.toggle('audio', on);
     tile.el.querySelector('.b-mute').innerHTML = on ? ICON_ON : ICON_OFF;
+    updateMix(tile);
     if (tile.s.type === 'kick') { if (tile.kickSound !== on) mountKick(tile); return; }
     if (!p) return;
     try {
@@ -354,6 +373,47 @@
     guardPlayback();
     state.audio.has(key) ? state.audio.delete(key) : state.audio.add(key);
     const t = tiles.get(key); if (t) syncMute(t);
+  }
+
+  // ---------- volume panel: one row per loaded channel ----------
+  function renderMixer() {
+    const box = $('#mixList'); box.innerHTML = '';
+    if (!state.mixerOpen) return;
+    visibleStreams().forEach((s, i) => {
+      const t = tiles.get(keyOf(s)); if (!t) return;
+      const row = document.createElement('div'), name = document.createElement('span'), mute = document.createElement('button');
+      row.className = 'mix'; row.dataset.key = t.key;
+      name.className = 'name'; name.textContent = name.title = t.label;
+      mute.title = '開／關這台聲音'; mute.onclick = () => toggleAudio(t.key);
+      row.append(chip(i), name, mute);
+      if (s.type === 'kick') {
+        const only = document.createElement('span');
+        only.className = 'only'; only.textContent = '音量在播放器裡調';
+        row.append(only);
+      } else {
+        const range = document.createElement('input');
+        range.type = 'range'; range.min = 1; range.max = 100;
+        range.setAttribute('aria-label', `${t.label} 音量`);
+        range.oninput = () => setChannelVolume(t, +range.value);
+        range.onchange = () => range.blur();       // give the number keys back to the channels
+        row.append(range, document.createElement('output'));
+      }
+      box.appendChild(row);
+      updateMix(t);
+    });
+  }
+  function updateMix(t) {
+    const row = $(`#mixList .mix[data-key="${CSS.escape(t.key)}"]`); if (!row) return;
+    const on = state.audio.has(t.key), range = row.querySelector('input');
+    row.classList.toggle('on', on);
+    row.querySelector('button').innerHTML = on ? ICON_ON : ICON_OFF;
+    if (range) { range.value = baseVolume(t.key); row.querySelector('output').textContent = baseVolume(t.key) + '%'; }
+  }
+  // moving a channel's slider also turns its sound on
+  function setChannelVolume(t, v) {
+    volumes[t.key] = v; store.set('volumes', volumes);
+    if (state.audio.has(t.key)) applyVolume(t); else toggleAudio(t.key);
+    updateMix(t);
   }
 
   // ---------- keep streams playing ----------
@@ -406,7 +466,7 @@
   function playTile(t, force = false) {
     const p = t.player;
     if (t.s.type === 'kick') return;
-    if (force) { t.want = true; if (!p) { mount(t); return; } }
+    if (force) { t.want = true; if (!p || t.ytFailed) { mount(t); return; } }
     if (t.resuming || !fits(t) || t.el.classList.contains('offline') || playState(t) !== 'stopped') return;
     if (t.s.type !== 'tw') { try { if (!state.audio.has(t.key)) p.mute(); p.playVideo(); } catch {} return; }
     // Browsers always allow muted playback but may block sound. A logged-in Twitch player can come back
@@ -656,6 +716,7 @@
       q.addEventListener('pointerdown', (e) => startChipDrag(e, k));
       keys.appendChild(q);
     });
+    renderMixer();
   }
   function selectChat(key) {
     if (state.chatKey === key && $('#chatBody iframe')) return;
@@ -687,8 +748,16 @@
       body.innerHTML = `<div id="chatMsg"></div>`; body.firstChild.textContent = msg;
     }
   }
+  function syncMixer() {
+    $('#mixer').hidden = !state.mixerOpen;
+    $('#side').hidden = !state.mixerOpen && !state.chatOpen;
+    $('#mixBtn').classList.toggle('on', state.mixerOpen);
+    store.set('mixerOpen', state.mixerOpen);
+    renderMixer();
+  }
   function syncChatPanel() {
     $('#chat').hidden = !state.chatOpen;
+    $('#side').hidden = !state.mixerOpen && !state.chatOpen;
     $('#chatBtn').classList.toggle('on', state.chatOpen);
     store.set('chatOpen', state.chatOpen);
     loadChat();
@@ -965,6 +1034,7 @@
     document.body.classList.toggle('full', el === root || (!!el && isFull()));
     layout();
   });
+  $('#mixBtn').onclick = $('#mixClose').onclick = () => { state.mixerOpen = !state.mixerOpen; syncMixer(); };
   $('#chatBtn').onclick = () => { state.chatOpen = !state.chatOpen; syncChatPanel(); };
   $('#shareBtn').onclick = async () => {
     try { await navigator.clipboard.writeText(location.href); toast('已複製網址'); }
@@ -997,6 +1067,7 @@
   const linked = readHash();
   if (linked.length) showLinkedList(linked);
   else { state.streams = savedList(); saveList(); }
+  syncMixer();
   syncChatPanel();
   render();
   if (!state.streams.length) openEditor();
