@@ -518,7 +518,7 @@
   function visibleStreams() {
     let n = Math.min(state.streams.length, capacity());
     // spare cells of the focus layout are filled with channels beyond the grid
-    if (state.focus && n > 1) n = Math.min(state.streams.length, 1 + focusRoom(n - 1));
+    if (state.focus && state.streams.length > n) n = Math.min(state.streams.length, 1 + focusMost(n));
     return state.streams.slice(0, n);
   }
 
@@ -546,15 +546,17 @@
   }
 
   // Focus layout: the big tile spans k×k cells in the top-left corner; the others fill the cells on its right and
-  // below it. Up to 9 small: a 1-cell band (k=2 → 5 small, k=4 → 9 small). 10–12: a 2×2 big tile in 4×4 cells.
+  // below it. Up to 7 small: a 1-cell band (k=2 → 5 small, k=3 → 7 small). 8: a 2×2 big tile in 4×3 cells; 9–12: in 4×4.
   // More: a 3×3 big tile in 5×5 cells (16 small), or in the 5×5 grid a 2×2 one (21 small; a 6th column for 22–24).
   function focusLayout(others) {
-    if (others <= 9) { const k = Math.max(2, Math.ceil((others - 1) / 2)); return { k, cols: k + 1, rows: k + 1 }; }
-    if (others <= 12) return { k: 2, cols: 4, rows: 4 };
+    if (others <= 7) { const k = Math.max(2, Math.ceil((others - 1) / 2)); return { k, cols: k + 1, rows: k + 1 }; }
+    if (others <= 12) return { k: 2, cols: 4, rows: others === 8 ? 3 : 4 };
     if (state.grid < 5) return { k: 3, cols: 5, rows: 5 };
     return { k: 2, cols: others <= 21 ? 5 : 6, rows: 5 };
   }
   function focusRoom(others) { const { k, cols, rows } = focusLayout(others); return cols * rows - k * k; }
+  // filling the spare cells can lead to a layout with more of them (4 small → 5, 9 → 12), so go on until it is full
+  function focusMost(others) { const room = focusRoom(others); return room > others ? focusMost(room) : others; }
 
   const GAP = 3;
   const isFull = () => document.body.classList.contains('full');
@@ -596,7 +598,7 @@
     const el = tiles.get(state.focus).el;
     el.style.gridColumn = el.style.gridRow = `1 / span ${plan.k}`;
     // no more "＋" cells than channels that would actually be shown
-    const most = Math.max(capacity() - 1, focusRoom(capacity() - 1));
+    const most = focusMost(capacity());
     syncSlots(Math.max(0, Math.min(plan.room, most) - others));
     st.gridTemplateColumns = `repeat(${plan.cols}, ${c.cw}px)`;
     st.gridTemplateRows = `repeat(${plan.k}, ${c.beside}px)` + (plan.rows > plan.k ? ` repeat(${plan.rows - plan.k}, ${c.under}px)` : '');
