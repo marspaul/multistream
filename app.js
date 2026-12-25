@@ -18,6 +18,7 @@
     audio: new Set(),                // keys of tiles with sound on (several allowed)
     chatOpen: store.get('chatOpen', true),
     mixerOpen: store.get('mixerOpen', false),    // volume panel above the chat
+    listOpen: store.get('listOpen', false),      // Twitch channel list on the left
     hideThumbs: store.get('hideThumbs', false),  // in focus mode: hide the thumbnail row
     chatKey: store.get('chatKey', null),
     master: store.get('master', 100),             // overall volume in %, scales every channel's own volume
@@ -538,6 +539,7 @@
     state.audio.forEach((k) => { if (!tiles.has(k)) state.audio.delete(k); });
     layout();
     renderChatTabs();
+    markOnWall();
     if (!state.chatKey || !tiles.has(state.chatKey)) selectChat(vis.length ? keyOf(vis[0]) : null);
     else loadChat();
     const hidden = state.streams.length - vis.length;
@@ -856,31 +858,35 @@
   // ---------- swap two positions ----------
   // Only the list order changes; render() just updates each tile's CSS `order`, number and color,
   // so no player is moved or reloaded.
+  const keyName = (i) => (KEYS[i] || `第 ${i + 1} 台`).toUpperCase();
   function swapPositions(a, b) {
     const i = state.streams.findIndex((s) => keyOf(s) === a), j = state.streams.findIndex((s) => keyOf(s) === b);
     if (i < 0 || j < 0 || i === j) return;
     const list = state.streams.slice();
     [list[i], list[j]] = [list[j], list[i]];
     setStreams(list);
-    toast(`${KEYS[i].toUpperCase()} ⇄ ${KEYS[j].toUpperCase()}`);
+    toast(`${keyName(i)} ⇄ ${keyName(j)}`);
   }
 
   let drag = null, lastDragEnd = 0;
   const justDragged = () => Date.now() - lastDragEnd < 400;   // swallow the click that follows a drag
-  function startChipDrag(e, key) {
+  // `stream` is given when the drag starts in the channel list: it can also be dropped on an empty cell
+  function startChipDrag(e, key, stream = null, label = '') {
     if (e.button !== 0) return;
-    drag = { key, x: e.clientX, y: e.clientY, src: e.currentTarget, active: false, ghost: null, over: null };
+    drag = { key, stream, label, x: e.clientX, y: e.clientY, src: e.currentTarget, active: false, ghost: null, over: null };
     document.body.classList.add('drag-armed');
     try { e.currentTarget.setPointerCapture(e.pointerId); } catch {}
   }
-  function dropKeyAt(x, y) {
+  // element under the pointer that accepts the drop: a tile, its number in the toolbar, or (channel list only) free space
+  function dropAt(x, y) {
     const el = document.elementFromPoint(x, y);
-    const t = el && el.closest('.tile[data-key], #keys .kchip[data-key]');
-    return t ? t.dataset.key : null;
+    return el && el.closest('.tile[data-key], #keys .kchip[data-key]' + (drag.stream ? ', .slot, #stage' : ''));
   }
-  function markDrop(key) {
+  function markDrop(el) {
     document.querySelectorAll('.drop-target').forEach((x) => x.classList.remove('drop-target'));
-    if (!key || key === drag.key) return;
+    if (!el || el.dataset.key === drag.key) return;
+    const key = el.dataset.key;
+    if (!key) { el.classList.add('drop-target'); return; }
     document.querySelectorAll(`.tile[data-key="${CSS.escape(key)}"], #keys .kchip[data-key="${CSS.escape(key)}"]`)
       .forEach((x) => x.classList.add('drop-target'));
   }
@@ -893,14 +899,15 @@
       document.body.classList.add('dragging');
       const g = document.createElement('span');
       g.className = 'kchip drag-ghost';
-      g.textContent = drag.src.textContent;
-      g.style.background = drag.src.style.background;
+      g.textContent = drag.label || drag.src.textContent;
+      g.style.background = drag.stream ? 'var(--accent)' : drag.src.style.background;
+      if (drag.stream) g.style.textTransform = 'none';
       document.body.appendChild(g);
       drag.ghost = g;
     }
     drag.ghost.style.left = e.clientX + 'px';
     drag.ghost.style.top = e.clientY + 'px';
-    const over = dropKeyAt(e.clientX, e.clientY);
+    const over = dropAt(e.clientX, e.clientY);
     if (over !== drag.over) { drag.over = over; markDrop(over); }
   });
   function endChipDrag(commit) {
@@ -913,7 +920,9 @@
     document.body.classList.remove('dragging');
     d.ghost.remove();
     document.querySelectorAll('.drop-target').forEach((x) => x.classList.remove('drop-target'));
-    if (commit && d.over && d.over !== d.key) swapPositions(d.key, d.over);
+    const to = d.over && d.over.dataset.key;
+    if (commit && d.over && to !== d.key) d.stream ? placeChannel(d.stream, to) : swapPositions(d.key, to);
+    if (d.stream) renderChannels();   // it may have been refreshed during the drag
   }
   document.addEventListener('pointerup', () => endChipDrag(true));
   document.addEventListener('pointercancel', () => endChipDrag(false));
@@ -939,13 +948,213 @@
     const s = out[0], oldKey = tile.key, newKey = keyOf(s);
     if (newKey === oldKey) { form.hidden = true; guardPlayback(); return; }
     if (state.streams.some((x) => keyOf(x) === newKey)) { err.textContent = '這個頻道已經在清單裡了'; return; }
-    const wasFocus = state.focus === oldKey, hadSound = state.audio.has(oldKey), wasChat = state.chatKey === oldKey;
+    replaceStream(oldKey, s);
+  }
+  function replaceStream(oldKey, s) {
+    const newKey = keyOf(s), wasChat = state.chatKey === oldKey;
+    takeOver(oldKey, newKey);
     state.streams = state.streams.map((x) => (keyOf(x) === oldKey ? s : x));
-    if (wasFocus) state.focus = newKey;
-    if (hadSound) { state.audio.delete(oldKey); state.audio.add(newKey); }
     saveList();
     render();
     if (wasChat) selectChat(newKey);
+  }
+  // the new channel gets the big spot and the sound of the one it replaces
+  function takeOver(oldKey, newKey) {
+    if (state.focus === oldKey) state.focus = newKey;
+    if (state.audio.delete(oldKey)) state.audio.add(newKey);
+  }
+
+  // ---------- Twitch login (PKCE, no server and no secret; only allowed to read the followed channels) ----------
+  const CLIENT_ID = 'n8fi17b2fm18db672giphv4esk5f4y';
+  const REDIRECT = location.origin + location.pathname.replace(/index\.html$/, '');   // must be registered at dev.twitch.tv
+  const OAUTH = 'https://id.twitch.tv/oauth2/';
+  const getAuth = () => { const a = store.get('twitch', null); return a && a.access ? a : null; };   // { access, refresh, id, login }
+  const base64url = (bytes) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const randomText = () => base64url(crypto.getRandomValues(new Uint8Array(48)));
+
+  async function login() {
+    const verifier = randomText(), nonce = randomText();
+    const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier));
+    sessionStorage.setItem('ms.login', JSON.stringify({ verifier, nonce, hash: location.hash }));
+    location.assign(OAUTH + 'authorize?' + new URLSearchParams({ response_type: 'code', client_id: CLIENT_ID, redirect_uri: REDIRECT,
+      scope: 'user:read:follows', state: nonce, code_challenge: base64url(new Uint8Array(hash)), code_challenge_method: 'S256' }));
+  }
+  // back from Twitch with ?code=…&state=… (or ?error=…)
+  function finishLogin() {
+    const q = new URLSearchParams(location.search);
+    if (!q.has('state')) return;
+    let asked = null;
+    try { asked = JSON.parse(sessionStorage.getItem('ms.login')); sessionStorage.removeItem('ms.login'); } catch {}
+    const ours = asked && asked.nonce === q.get('state');
+    history.replaceState(null, '', location.pathname + (ours ? asked.hash : location.hash));
+    if (!ours) return;
+    state.listOpen = true;
+    if (!q.has('code')) { chan.error = '沒有完成連結'; return; }
+    chan.busy = true;
+    postToken({ grant_type: 'authorization_code', code: q.get('code'), code_verifier: asked.verifier, redirect_uri: REDIRECT })
+      .then(validate).catch(() => { chan.error = '連結失敗，請再試一次'; })
+      .finally(() => { chan.busy = false; loadChannels(); });
+  }
+  async function postToken(params) {
+    const r = await fetch(OAUTH + 'token', { method: 'POST', body: new URLSearchParams({ client_id: CLIENT_ID, ...params }) });
+    if (!r.ok) throw Object.assign(new Error('token ' + r.status), { status: r.status });
+    const t = await r.json();
+    store.set('twitch', { ...getAuth(), access: t.access_token, refresh: t.refresh_token });
+  }
+  // The access token `old` was refused. One tab at a time, because a refresh token may only work once.
+  function renewToken(old) {
+    const run = async () => {
+      const auth = getAuth();
+      if (!auth) throw new Error('logged out');
+      if (auth.access !== old) return;               // another tab was faster
+      try { await postToken({ grant_type: 'refresh_token', refresh_token: auth.refresh }); }
+      catch (e) {
+        if (e.status === 400 || e.status === 401) { store.set('twitch', null); chan.rows = []; chan.loaded = false; chan.expired = true; }
+        throw e;
+      }
+    };
+    return navigator.locks ? navigator.locks.request('ms.twitch', run) : run();
+  }
+  async function twitchGet(url, scheme = 'Bearer') {
+    for (let retry = true; ; retry = false) {
+      const auth = getAuth();
+      if (!auth) throw new Error('logged out');
+      const r = await fetch(url, { headers: { Authorization: `${scheme} ${auth.access}`, ...(scheme === 'Bearer' && { 'Client-Id': CLIENT_ID }) } });
+      if (r.ok) return r.json();
+      if (r.status !== 401 || !retry) throw new Error('HTTP ' + r.status);
+      await renewToken(auth.access);
+    }
+  }
+  // Twitch requires this at start and every hour
+  async function validate() {
+    const v = await twitchGet(OAUTH + 'validate', 'OAuth');
+    store.set('twitch', { ...getAuth(), id: v.user_id, login: v.login });
+  }
+  function logout() {
+    const auth = getAuth();
+    store.set('twitch', null);
+    chan.rows = []; chan.loaded = false; chan.error = ''; chan.expired = false;
+    renderChannels();
+    if (auth) fetch(OAUTH + 'revoke', { method: 'POST', body: new URLSearchParams({ client_id: CLIENT_ID, token: auth.access }) }).catch(() => {});
+  }
+
+  // ---------- Twitch channel list ----------
+  const chan = { tab: store.get('listTab', 'follow') === 'top' ? 'top' : 'follow', lang: store.get('listLang', ''), rows: [], loaded: false, at: 0, run: 0, busy: false, error: '', expired: false };
+  const faces = new Map();           // user id -> picture address
+  const helix = (path, params) => twitchGet('https://api.twitch.tv/helix/' + path + '?' + new URLSearchParams(params));
+
+  async function fetchStreams() {
+    if (chan.tab === 'top') return (await helix('streams', { first: 100, ...(chan.lang && { language: chan.lang }) })).data;
+    if (!getAuth().id) await validate();
+    const all = [];
+    for (let after = '', page = 0; page < 10; page++) {
+      const r = await helix('streams/followed', { user_id: getAuth().id, first: 100, ...(after && { after }) });
+      all.push(...r.data);
+      after = r.pagination && r.pagination.cursor;
+      if (!after || !r.data.length) break;
+    }
+    return all;
+  }
+  async function loadFaces(rows) {
+    const need = rows.map((r) => r.uid).filter((id) => !faces.has(id));
+    for (let i = 0; i < need.length; i += 100) {
+      const r = await helix('users', need.slice(i, i + 100).map((id) => ['id', id]));
+      r.data.forEach((u) => faces.set(u.id, u.profile_image_url));
+    }
+    return need.length;
+  }
+  async function loadChannels() {
+    if (!getAuth() || chan.busy) { renderChannels(); return; }
+    const run = ++chan.run, current = () => run === chan.run && getAuth();
+    chan.at = Date.now();
+    renderChannels();
+    try {
+      const seen = new Set(), rows = [];
+      for (const d of await fetchStreams()) {
+        const s = parseToken('tw:' + d.user_login);
+        if (!s || s.error || seen.has(s.id)) continue;
+        seen.add(s.id);
+        rows.push({ s, uid: d.user_id, name: d.user_name || s.id, game: d.game_name || '', title: d.title || '', viewers: d.viewer_count || 0 });
+      }
+      if (!current()) return;
+      chan.rows = rows.sort((a, b) => b.viewers - a.viewers); chan.error = ''; chan.expired = false; chan.loaded = true;
+      renderChannels();
+      if (await loadFaces(rows).catch(() => 0) && current()) renderChannels();
+    } catch {
+      if (run !== chan.run) return;
+      if (getAuth()) chan.error = '讀不到 Twitch 的資料，稍後會再試';
+      renderChannels();
+    }
+  }
+  function renderChannels() {
+    if (!state.listOpen || (drag && drag.stream)) return;
+    const auth = getAuth(), msg = $('#chMsg'), box = $('#chRows'), q = $('#chFilter').value.trim().toLowerCase();
+    document.querySelectorAll('#chTabs .btn').forEach((b) => b.classList.toggle('on', b.dataset.tab === chan.tab));
+    $('#chLang').hidden = chan.tab !== 'top';
+    $('.ch-foot').hidden = $('.ch-tools').hidden = $('#chReload').hidden = !auth;
+    $('#chUser').textContent = auth && auth.login ? '@' + auth.login : '';
+    const rows = auth ? chan.rows.filter((r) => !q || `${r.name} ${r.s.id} ${r.game} ${r.title}`.toLowerCase().includes(q)) : [];
+    const wait = chan.busy || (auth && !chan.loaded && !chan.error);
+    msg.textContent = chan.busy ? '連結中…' : !auth ? [chan.error || (chan.expired ? '連結過期了，請重新連結。' : ''), '連結 Twitch 後，這裡會列出你追隨、正在開台的頻道，還有目前人氣最高的台，可以直接拖到格子裡。只會讀取追隨清單。'].filter(Boolean).join(' ')
+      : chan.error || (wait ? '載入中…' : rows.length ? '' : q ? '找不到符合的台' : chan.tab === 'follow' ? '你追隨的頻道現在都沒有開台' : '沒有資料');
+    if (!auth && !chan.busy) {
+      const b = document.createElement('button');
+      b.className = 'btn on'; b.id = 'chLogin'; b.textContent = '連結 Twitch';
+      b.onclick = () => login().catch(() => toast('這個瀏覽器不能連結 Twitch', 4000));
+      msg.append(b);
+    }
+    msg.hidden = !msg.childNodes.length;
+    const top = box.scrollTop;
+    box.replaceChildren(...rows.map(channelRow));
+    box.scrollTop = top;
+    markOnWall();
+  }
+  function channelRow(r) {
+    const el = document.createElement('button');
+    const add = (parent, tag, cls, text) => { const x = document.createElement(tag); x.className = cls; x.textContent = text; parent.append(x); return x; };
+    el.className = 'ch'; el.dataset.ch = keyOf(r.s);
+    el.title = `${r.name}（${r.s.id}）\n${r.title}\n拖到格子裡：替換或新增；點一下：加到清單`;
+    const face = add(el, 'span', 'face', faces.get(r.uid) ? '' : r.name[0]);
+    if (faces.get(r.uid)) { const img = add(face, 'img', '', ''); img.alt = ''; img.draggable = false; img.loading = 'lazy'; img.src = faces.get(r.uid); }
+    add(face, 'span', 'kchip', '').hidden = true;
+    const who = add(el, 'span', 'who', '');
+    add(who, 'span', '', r.name); add(who, 'span', '', r.game || '\u00a0');
+    add(el, 'span', 'num', r.viewers.toLocaleString('zh-TW'));
+    el.addEventListener('pointerdown', (e) => startChipDrag(e, keyOf(r.s), r.s, r.name));
+    el.onclick = () => { if (!justDragged()) placeChannel(r.s); el.blur(); };
+    return el;
+  }
+  // number of the tile that already shows the channel
+  function markOnWall() {
+    const at = new Map([...visibleStreams()].map((s, i) => [keyOf(s), i]));
+    document.querySelectorAll('#chRows .ch').forEach((el) => {
+      const i = at.get(el.dataset.ch), c = el.querySelector('.kchip');
+      el.classList.toggle('onwall', i !== undefined);
+      c.hidden = i === undefined;
+      if (i !== undefined) { c.textContent = KEYS[i] || '·'; c.style.background = COLORS[i % COLORS.length]; }
+    });
+  }
+  // on a tile: take its place, or swap if the channel is in the list already. Otherwise add it in the next free cell.
+  function placeChannel(s, target) {
+    const key = keyOf(s), i = state.streams.findIndex((x) => keyOf(x) === key);
+    if (target) {
+      if (i < 0) { replaceStream(target, s); return; }
+      if (!tiles.has(key)) takeOver(target, key);     // it comes from beyond the grid
+      swapPositions(key, target);
+      return;
+    }
+    if (tiles.has(key)) { toast(`已經在畫面上了：${keyName(i)}`); return; }
+    if (i >= 0) { toast(`已經在清單裡（${keyName(i)}），拖到格子上可以換上來`, 3000); return; }
+    setStreams([...state.streams, s]);
+    if (!tiles.has(key)) toast(`已加到清單，但 ${state.grid}×${state.grid} 滿了；拖到格子上可以替換`, 3000);
+  }
+  const REFRESH = 60000;
+  const listVisible = () => state.listOpen && !document.hidden && !isFull();
+  function syncChannels() {
+    $('#channels').hidden = !state.listOpen;
+    $('#listBtn').classList.toggle('on', state.listOpen);
+    store.set('listOpen', state.listOpen);
+    if (state.listOpen) loadChannels();
   }
 
   function openEditor() {
@@ -1005,6 +1214,22 @@
   $('#backBtn').onclick = () => setFocus(null);
   $('#thumbBtn').onclick = () => { state.hideThumbs = !state.hideThumbs; store.set('hideThumbs', state.hideThumbs); layout(); };
   $('#presetBtn').onclick = togglePresets;
+  $('#listBtn').onclick = $('#chClose').onclick = () => { state.listOpen = !state.listOpen; syncChannels(); };
+  $('#chReload').onclick = loadChannels;
+  $('#chLogout').onclick = logout;
+  $('#chFilter').oninput = renderChannels;
+  $('#chFilter').addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); e.target.value = ''; e.target.blur(); renderChannels(); } });
+  const reloadList = () => { chan.rows = []; chan.loaded = false; chan.error = ''; $('#chRows').scrollTop = 0; loadChannels(); };
+  document.querySelectorAll('#chTabs .btn').forEach((b) => (b.onclick = () => { chan.tab = b.dataset.tab; store.set('listTab', chan.tab); reloadList(); }));
+  $('#chLang').value = chan.lang;
+  if ($('#chLang').selectedIndex < 0) $('#chLang').value = chan.lang = '';
+  $('#chLang').onchange = (e) => { chan.lang = e.target.value; store.set('listLang', chan.lang); e.target.blur(); reloadList(); };
+  setInterval(() => { if (listVisible() && Date.now() - chan.at >= REFRESH) loadChannels(); }, 5000);
+  const checkLogin = () => { if (getAuth() && !chan.busy) validate().then(renderChannels, renderChannels); };
+  setInterval(checkLogin, 3600000);
+  // linked or unlinked in another tab
+  const linkedValue = (v) => !!v && v !== 'null';
+  window.addEventListener('storage', (e) => { if (e.key === 'ms.twitch' && linkedValue(e.newValue) !== linkedValue(e.oldValue)) reloadList(); });
   $('#presetForm').onsubmit = (e) => {
     e.preventDefault();
     const name = $('#presetName').value.trim();
@@ -1051,7 +1276,7 @@
       return;
     }
     // channel hotkeys: 1–9, a–z focus a tile; 0 goes back to the grid
-    if (e.metaKey || e.ctrlKey || e.altKey || /^(INPUT|TEXTAREA)$/.test(e.target.tagName)) return;
+    if (e.metaKey || e.ctrlKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
     const k = e.key.toLowerCase();
     if (k === '0') { setFocus(null); return; }
     const i = KEYS.indexOf(k);
@@ -1064,6 +1289,8 @@
     if (list.length && listKey(list) !== listKey(state.streams)) { showLinkedList(list); render(); }
   });
 
+  finishLogin();   // before reading the hash: it puts back the one from before the login page
+
   // initial load: URL hash wins, then saved list
   if (![2, 3, 4, 5].includes(state.grid)) state.grid = 3;
   const linked = readHash();
@@ -1072,5 +1299,7 @@
   syncMixer();
   syncChatPanel();
   render();
-  if (!state.streams.length) openEditor();
+  if (!state.streams.length && !state.listOpen) openEditor();
+  syncChannels();
+  checkLogin();
 })();

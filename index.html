@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <!-- Only our own app.js and the official Twitch / YouTube / Kick embeds may load. A new platform has to be added here. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://player.twitch.tv https://www.youtube.com; style-src 'unsafe-inline'; img-src 'self' data:; frame-src https://player.twitch.tv https://embed.twitch.tv https://www.twitch.tv https://player.kick.com https://kick.com https://www.youtube.com; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://player.twitch.tv https://www.youtube.com; style-src 'unsafe-inline'; img-src 'self' data: https://static-cdn.jtvnw.net; connect-src https://id.twitch.tv https://api.twitch.tv; frame-src https://player.twitch.tv https://embed.twitch.tv https://www.twitch.tv https://player.kick.com https://kick.com https://www.youtube.com; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MultiStream</title>
 <style>
@@ -20,6 +20,7 @@
     --kick: #53fc18;
     --toolbar-h: 42px;
     --chat-w: 340px;
+    --list-w: 240px;
   }
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
@@ -132,7 +133,10 @@
   /* from the moment a chip is pressed, cover every player so the iframes can't swallow the drag */
   body.drag-armed .catcher { display: block; inset: 0; z-index: 5; }
   .tile.drop-target { outline: 3px dashed #fff; outline-offset: -3px; }
+  .tile.drop-target .bar { background: var(--accent); }     /* the player hides most of the outline */
   #keys .kchip.drop-target { outline: 2px dashed #fff; outline-offset: 1px; }
+  .slot.drop-target { border: 3px dashed #fff; }
+  #stage.drop-target { box-shadow: inset 0 0 0 3px var(--accent); }
   .drag-ghost { position: fixed; z-index: 100; pointer-events: none; transform: translate(-50%, -50%) scale(1.3);
     box-shadow: 0 4px 14px rgba(0,0,0,.7); }
   /* with many channels the key row shrinks and scrolls, so the other buttons stay visible */
@@ -149,7 +153,7 @@
   #stage.focus .tile:not(.focused) .bar button:not(.b-mute):not(.b-del):not(.b-swap):not(.b-reload) { display: none; }
 
   /* full screen: nothing but the videos */
-  body.full #toolbar, body.full #side, body.full .tile > .bar, body.full .tile > .kchip { display: none; }
+  body.full #toolbar, body.full #side, body.full #channels, body.full .tile > .bar, body.full .tile > .kchip { display: none; }
   body.full #stage { --head: 0px; }
   body.full .slot { visibility: hidden; }
   body.full .tile { outline: 0; box-shadow: none; }
@@ -180,6 +184,34 @@
   .slot.open .plus { display: none; }
   .slot .swap { top: 50%; transform: translateY(-50%); }
   #stage.focus .tile.focused .bar .name { cursor: zoom-out; }
+
+  /* ---------- Twitch channel list (left), rows can be dragged onto a tile ---------- */
+  #channels { width: var(--list-w); flex: none; display: flex; flex-direction: column; background: var(--panel); border-right: 1px solid var(--line); }
+  #channels[hidden], #channels [hidden] { display: none; }
+  .ch-head, .ch-tools, .ch-foot { flex: none; display: flex; align-items: center; gap: 4px; padding: 6px; }
+  .ch-head .seg { flex: 1; }
+  .ch-head .seg .btn { flex: 1; }
+  .ch-head > .btn { padding: 4px 8px; }
+  .ch-tools { padding-top: 0; }
+  .ch-tools input, .ch-tools select { min-width: 0; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; font: inherit; }
+  .ch-tools input { flex: 1; }
+  .ch-tools select { width: 84px; }
+  #chMsg { padding: 10px; color: var(--muted); }
+  #chMsg .btn { display: block; margin-top: 10px; }
+  #chRows { flex: 1; min-height: 0; overflow: auto; scrollbar-width: thin; }
+  .ch { display: flex; align-items: center; gap: 8px; width: 100%; padding: 4px 8px; border: 0; background: none; text-align: left; cursor: grab; user-select: none; }
+  .ch:hover { background: var(--panel-2); }
+  .ch .face { position: relative; flex: none; width: 34px; height: 34px; border-radius: 50%; background: #33333c; display: flex; align-items: center; justify-content: center; }
+  .ch img { width: 100%; height: 100%; border-radius: 50%; }
+  .ch .kchip { position: absolute; right: -4px; bottom: -4px; min-width: 16px; height: 16px; font-size: 11px; }
+  .ch .who { flex: 1; min-width: 0; }
+  .ch .who span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ch .who span + span { color: var(--muted); font-size: 12px; }
+  .ch .num { flex: none; font-size: 12px; }
+  .ch .num::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #ff5c5c; margin-right: 4px; }
+  .ch.onwall .who, .ch.onwall .num { opacity: .5; }
+  .ch-foot { border-top: 1px solid var(--line); color: var(--muted); }
+  .ch-foot span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
   /* ---------- side column: volume panel on top, chat below. Beside the videos, because a panel over them stops Twitch ---------- */
   #side { width: var(--chat-w); flex: none; display: flex; flex-direction: column; background: var(--panel); border-left: 1px solid var(--line); }
@@ -218,6 +250,7 @@
 <body>
 <div id="toolbar">
   <span class="brand">Multi<b>Stream</b></span>
+  <button class="btn" id="listBtn" title="打開 / 收起左側的 Twitch 頻道列表，可以把頻道拖到格子裡">◧ 頻道</button>
   <button class="btn" id="editBtn">＋ 編輯清單</button>
   <button class="btn" id="presetBtn" title="儲存 / 切換整組頻道">☰ 我的清單</button>
   <span class="seg" id="gridSeg">
@@ -264,6 +297,22 @@
 </div>
 
 <div id="main">
+  <aside id="channels" hidden>
+    <div class="ch-head">
+      <span class="seg" id="chTabs"><button class="btn" data-tab="follow">追隨中</button><button class="btn" data-tab="top" title="Twitch 目前觀看人數最多的台">人氣</button></span>
+      <button class="btn" id="chReload" title="重新整理">↻</button>
+      <button class="btn" id="chClose" title="收起">✕</button>
+    </div>
+    <div class="ch-tools">
+      <input id="chFilter" placeholder="搜尋名稱、分類、標題" spellcheck="false">
+      <select id="chLang" aria-label="語言" title="直播語言">
+        <option value="">全部</option><option value="zh">中文</option><option value="en">英文</option><option value="ja">日文</option><option value="ko">韓文</option>
+      </select>
+    </div>
+    <div id="chMsg"></div>
+    <div id="chRows"></div>
+    <div class="ch-foot"><span id="chUser"></span><button class="btn" id="chLogout">中斷連結</button></div>
+  </aside>
   <div id="stage"><div id="empty">還沒有直播。按左上角「＋ 編輯清單」貼上 Twitch / YouTube / Kick 網址。</div></div>
   <aside id="side">
     <div id="mixer">
